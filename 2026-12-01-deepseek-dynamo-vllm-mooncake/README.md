@@ -50,6 +50,16 @@ python3 scripts/verify-shared-prefix.py --frontend http://FRONTEND_HOST:PORT --w
 
 对每个新前缀，writer 和 reader 应命中指定的不同实例。记录 `prompt_tokens`、`cached_tokens` 和输出，并结合两侧 Pod 日志中的 `load_get` 判断跨节点读取。使用 GPUStack Playground 可验证入口与基础对话链路。
 
+### GPUStack Benchmarks 并发压测
+
+先在 GPUStack 中为 Dynamo Frontend 建立可访问的模型路由。压测目标选择 **Route (deployment)**；运行器使用目标模型实例所在 Worker 可读的 tokenizer，本实验的入口使用与 DeepSeek-V4.1-Flash-1017 相同的 tokenizer。基线、2 GiB 与 256 GiB 三组均以相同配置创建，切换共享缓存时重建推理实例，并在每组开始前使用独立、空的 Store。
+
+在 **Benchmarks → Add Benchmark** 中选择 **Custom** 和 **Random**，固定随机种子并关闭阶段间种子递增；设置输入文本 16,000 token、输出 16 token，打开 **Shared Prefix**，设置前缀长度 15,000、前缀数量 100、权重 100。**Load Type** 选择 **Concurrency**，以 Manual stages 添加并发 1 和并发 4，每阶段各 100 次请求。此版本的压测器将共享前缀与输入文本拼接，本次服务端统计平均输入为 31,030 token，应确保模型上下文长度足够。
+
+两阶段顺序执行，后一个阶段会重放固定种子的负载，并利用前一阶段已有缓存。分别在 Benchmark 结果中查看成功率、请求数/秒、输出 token/秒、TTFT P50/P95，并结合引擎的外部前缀缓存命中指标及 Mooncake Master 的分配和淘汰指标分析。UI 的总 token/s 包含缓存命中的输入，不应等同于实际重新计算的 token 吞吐。
+
+本次三组各 200/200 请求成功。并发 4 阶段，无 Mooncake 组请求吞吐为 0.744 req/s、TTFT P50 为 4,203.29 ms；2 GiB 组为 0.840 req/s、3,724.27 ms；256 GiB 组为 2.894 req/s、865.06 ms。大缓存池实际分配约 4.58 GiB、无淘汰，两个实例报告的累计外部命中率分别为 26.3% 和 25.5%；2 GiB 池累计淘汰约 7.84 GiB。此结果对应单次两阶段合成负载的缓存预热重放。
+
 ### 大容量缓存池与活跃工作集对照
 
 使用 32K 最大上下文、两组独立的 Mooncake Store（例如 2 GiB 和 256 GiB），各组在写入端和读取端接入相同的 Store。先启动两个推理实例，从 Frontend 的 `/health` 获取两个 `backend.generate` 实例 ID。确保读取端在该组测试开始时没有目标前缀的本地缓存；更换 Store 时重建推理实例并重新获取 ID。

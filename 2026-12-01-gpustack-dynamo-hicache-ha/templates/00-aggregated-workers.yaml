@@ -1,0 +1,84 @@
+---
+name: sglang-worker-a
+cluster_name: <GPUSTACK_CLUSTER>
+source: local_path
+local_path: <QWEN3_8B_PATH>
+replicas: 1
+categories:
+- llm
+placement_strategy: spread
+distributed_inference_across_workers: false
+worker_selector: {}
+gpu_selector:
+  gpu_ids:
+  - <WORKER_A>:cuda:0
+  gpus_per_replica: 1
+backend: custom
+image_name: <DYNAMO_SGLANG_IMAGE>
+run_command: |-
+  sh -c 'python3 -u -c '"'"'import http.server,sys,urllib.request
+  class H(http.server.BaseHTTPRequestHandler):
+   def do_GET(self):
+    if self.path != '"'"'"'"'"'"'"'"'/health'"'"'"'"'"'"'"'"': self.send_error(404); return
+    try:
+     with urllib.request.urlopen('"'"'"'"'"'"'"'"'http://127.0.0.1:18081/health'"'"'"'"'"'"'"'"',timeout=1) as r: code=r.status; body=r.read()
+    except Exception: code=503; body=b'"'"'"'"'"'"'"'"'unavailable'"'"'"'"'"'"'"'"'
+    self.send_response(code); self.end_headers(); self.wfile.write(body)
+  http.server.ThreadingHTTPServer(('"'"'"'"'"'"'"'"'0.0.0.0'"'"'"'"'"'"'"'"',int(sys.argv[1])),H).serve_forever()
+  '"'"' {{port}} & exec python3 -m dynamo.sglang --model-path '"'"'{{model_path}}'"'"' --served-model-name Qwen3-8B --page-size 16 --tp 1 --trust-remote-code --kv-events-config '"'"'{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'"'"' --enable-metrics --disable-piecewise-cuda-graph --enable-hierarchical-cache --hicache-size 4 --hicache-write-policy write_through'
+native_anthropic_api: false
+env:
+  DYN_DISCOVERY_BACKEND: etcd
+  ETCD_ENDPOINTS: http://<ETCD_HOST>:<ETCD_PORT>
+  DYN_NAMESPACE: hicache-lab
+  DYN_SYSTEM_PORT: '18081'
+  GPUSTACK_MODEL_HEALTH_CHECK_PATH: /health
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+  SGLANG_CACHE_DIR: /tmp/gpustack-sglang-cache
+restart_on_error: false
+distributable: false
+generic_proxy: false
+enable_model_route: false
+---
+name: sglang-worker-b
+cluster_name: <GPUSTACK_CLUSTER>
+source: local_path
+local_path: <QWEN3_8B_PATH>
+replicas: 1
+categories:
+- llm
+placement_strategy: spread
+distributed_inference_across_workers: false
+worker_selector: {}
+gpu_selector:
+  gpu_ids:
+  - <WORKER_B>:cuda:0
+  gpus_per_replica: 1
+backend: custom
+image_name: <DYNAMO_SGLANG_IMAGE>
+run_command: |-
+  sh -c 'python3 -u -c '"'"'import http.server,sys,urllib.request
+  class H(http.server.BaseHTTPRequestHandler):
+   def do_GET(self):
+    if self.path != '"'"'"'"'"'"'"'"'/health'"'"'"'"'"'"'"'"': self.send_error(404); return
+    try:
+     with urllib.request.urlopen('"'"'"'"'"'"'"'"'http://127.0.0.1:18081/health'"'"'"'"'"'"'"'"',timeout=1) as r: code=r.status; body=r.read()
+    except Exception: code=503; body=b'"'"'"'"'"'"'"'"'unavailable'"'"'"'"'"'"'"'"'
+    self.send_response(code); self.end_headers(); self.wfile.write(body)
+  http.server.ThreadingHTTPServer(('"'"'"'"'"'"'"'"'0.0.0.0'"'"'"'"'"'"'"'"',int(sys.argv[1])),H).serve_forever()
+  '"'"' {{port}} & exec python3 -m dynamo.sglang --model-path '"'"'{{model_path}}'"'"' --served-model-name Qwen3-8B --page-size 16 --tp 1 --trust-remote-code --kv-events-config '"'"'{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'"'"' --enable-metrics --disable-piecewise-cuda-graph --enable-hierarchical-cache --hicache-size 4 --hicache-write-policy write_through'
+native_anthropic_api: false
+env:
+  DYN_DISCOVERY_BACKEND: etcd
+  ETCD_ENDPOINTS: http://<ETCD_HOST>:<ETCD_PORT>
+  DYN_NAMESPACE: hicache-lab
+  DYN_SYSTEM_PORT: '18081'
+  GPUSTACK_MODEL_HEALTH_CHECK_PATH: /health
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+  SGLANG_CACHE_DIR: /tmp/gpustack-sglang-cache
+restart_on_error: false
+distributable: false
+generic_proxy: false
+enable_model_route: false

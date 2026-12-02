@@ -1,0 +1,41 @@
+- name: Dynamo-Frontend-Lab
+  display_name: Dynamo Frontend (experimental)
+  source: community
+  description: Experimental UI-managed etcd and Dynamo frontend; not a KV cache store.
+  default_version: 1.6.2-lab
+  versions:
+    1.6.2-lab:
+      image: <DYNAMO_SGLANG_IMAGE>
+  components:
+    etcd:
+      topology: replicas
+      replicas: 1
+      gpu_access: false
+      ports:
+      - client
+      - peer
+      address_port: client
+      run_command: /usr/local/bin/etcd/etcd --name=default --data-dir=/tmp/etcd-data --listen-client-urls=http://0.0.0.0:{{ports.client}}
+        --advertise-client-urls=http://{{ports.client.url}} --listen-peer-urls=http://127.0.0.1:{{ports.peer}} --initial-advertise-peer-urls=http://127.0.0.1:{{ports.peer}}
+        --initial-cluster=default=http://127.0.0.1:{{ports.peer}}
+      health_check:
+        scheme: tcp
+        target: client
+    frontend:
+      topology: replicas
+      replicas: 1
+      depends_on: etcd
+      attach_endpoint: true
+      gpu_access: false
+      ports:
+      - http
+      address_port: http
+      run_command: python3 -m dynamo.frontend --http-port {{ports.http}} --router-mode kv
+      env:
+        DYN_DISCOVERY_BACKEND: etcd
+        ETCD_ENDPOINTS: http://{{component.etcd.address}}
+        DYN_NAMESPACE: hicache-lab
+      health_check:
+        scheme: http
+        path: /health
+        target: http

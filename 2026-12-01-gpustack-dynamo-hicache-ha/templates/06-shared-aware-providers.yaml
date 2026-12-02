@@ -1,0 +1,72 @@
+- name: Mooncake-Events-V2-Lab
+  display_name: Mooncake Events Store V2 (experiment)
+  source: community
+  description: Experimental Mooncake Master and independent memory Store for cross-instance tests.
+  default_version: 1.6.2-lab
+  versions:
+    1.6.2-lab:
+      image: <DYNAMO_SGLANG_IMAGE>
+  components:
+    master:
+      attach_endpoint: true
+      topology: replicas
+      replicas: 1
+      gpu_access: false
+      ports:
+      - rpc
+      - metrics
+      - events
+      address_port: rpc
+      run_command: mooncake_master --rpc_port={{ports.rpc}} --enable_http_metadata_server=false --enable_metric_reporting=false
+        --metrics_port={{ports.metrics}} --enable_kv_events=true --kv_events_bind_endpoint=tcp://0.0.0.0:{{ports.events}}
+        --kv_events_backend_id=solution-mooncake --kv_events_model_name=Qwen3-8B --kv_events_block_size=16
+      health_check:
+        scheme: tcp
+        target: rpc
+    store:
+      topology: replicas
+      replicas: 1
+      depends_on: master
+      gpu_access: false
+      ports:
+      - http
+      address_port: http
+      run_command: python3 -m mooncake.mooncake_store_service --port={{ports.http}}
+      env:
+        MOONCAKE_LOCAL_HOSTNAME: '{{worker_ip}}'
+        MOONCAKE_TE_META_DATA_SERVER: P2PHANDSHAKE
+        MOONCAKE_MASTER: '{{component.master.address}}'
+        MOONCAKE_PROTOCOL: tcp
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 2gb
+        MOONCAKE_LOCAL_BUFFER_SIZE: '0'
+      health_check:
+        scheme: tcp
+        target: http
+- name: Dynamo-Shared-Aware-V2-Lab
+  display_name: Dynamo Shared Cache Router V2 (experiment)
+  source: community
+  description: Experimental shared cache event-aware router.
+  default_version: 1.6.2-lab
+  versions:
+    1.6.2-lab:
+      image: <DYNAMO_SGLANG_IMAGE>
+  components:
+    frontend:
+      topology: replicas
+      replicas: 1
+      attach_endpoint: true
+      gpu_access: false
+      ports:
+      - http
+      address_port: http
+      run_command: python3 -m dynamo.frontend --http-port {{ports.http}} --router-mode kv --kv-cache-block-size 16 --shared-cache-type
+        hicache --shared-cache-multiplier 0.5
+      env:
+        DYN_DISCOVERY_BACKEND: etcd
+        ETCD_ENDPOINTS: http://<ETCD_HOST>:<ETCD_PORT>
+        DYN_NAMESPACE: solution-shared-aware-v2
+        DYN_MOONCAKE_KV_EVENTS_ENDPOINT: tcp://<MOONCAKE_EVENT_HOST>:<MOONCAKE_EVENT_PORT>
+      health_check:
+        scheme: http
+        path: /health
+        target: http

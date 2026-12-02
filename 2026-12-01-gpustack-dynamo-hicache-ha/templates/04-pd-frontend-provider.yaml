@@ -1,0 +1,26 @@
+- name: Dynamo-PD-Lab
+  display_name: Dynamo PD Frontend (experiment)
+  source: community
+  description: Experimental frontend for independent prefill and decode workers.
+  default_version: 1.6.2-lab
+  versions:
+    1.6.2-lab:
+      image: <DYNAMO_SGLANG_IMAGE>
+  components:
+    frontend:
+      topology: replicas
+      replicas: 1
+      attach_endpoint: true
+      gpu_access: false
+      ports:
+      - http
+      address_port: http
+      run_command: python3 -m dynamo.frontend --http-port {{ports.http}} --router-mode kv
+      env:
+        DYN_DISCOVERY_BACKEND: etcd
+        ETCD_ENDPOINTS: http://<ETCD_HOST>:<ETCD_PORT>
+        DYN_NAMESPACE: pd-lab
+      health_check:
+        scheme: http
+        path: /health
+        target: http

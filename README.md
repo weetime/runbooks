@@ -11,3 +11,5 @@
 | [2026-08-10-qwen3-omni-realtime-capacity](./2026-08-10-qwen3-omni-realtime-capacity) | 实测 Qwen3-Omni-30B 带语音输出:A100 与昇腾 910B3/910B4 三方对比 |
 | [2026-10-08-decision-models-910b3](./2026-10-08-decision-models-910b3) | 开源决策模型能替代 Jev 吗？12 个版本实测 |
 | [2026-11-16-deepinfer-vllm-b300 脚本](./2026-11-16-deepinfer-vllm-b300/scripts) | [测试计划、矩阵、纪律、数据及镜像唯一入口：Issue #1](https://github.com/weetime/runbooks/issues/1) |
+
+| [2026-12-01-gpustack-dynamo-hicache-ha](./2026-12-01-gpustack-dynamo-hicache-ha) | 从 KV Cache 复用到 P/D 分离：大模型多节点推理与故障恢复实践 |

@@ -1,0 +1,16 @@
+# Copy to a private file. Fill only the variables needed by each template.
+GPUSTACK_CLUSTER=example-cluster
+WORKER_A=worker-a
+WORKER_B=worker-b
+WORKER_A_ADDRESS=worker-a.example.internal
+WORKER_B_ADDRESS=worker-b.example.internal
+QWEN3_8B_PATH=/models/Qwen3-8B
+DYNAMO_SGLANG_IMAGE=nvcr.io/nvidia/ai-dynamo/sglang-runtime:1.6.2
+ETCD_HOST=etcd.example.internal
+ETCD_PORT=2379
+FRONTEND_HOST=frontend.example.internal
+FRONTEND_PORT=8000
+MOONCAKE_MASTER_HOST=mooncake.example.internal
+MOONCAKE_MASTER_PORT=50051
+MOONCAKE_EVENT_HOST=mooncake.example.internal
+MOONCAKE_EVENT_PORT=5557

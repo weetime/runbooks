@@ -2,3 +2,4 @@ values.local
 rendered/
 __pycache__/
 *.pyc
+benchmark-results/

@@ -1,4 +1,4 @@
-# DeepSeek 大模型多实例部署：vLLM 如何接入 Mooncake 共享 KV Cache
+# DeepSeek-V4.1-Flash-1017 多实例部署：vLLM 与 Mooncake 共享 KV Cache
 
 本文配套功能实验：两个节点各运行一个 DeepSeek-V4.1-Flash-1017 TP8 实例，由 Dynamo Frontend 路由，vLLM MooncakeStoreConnector 读写独立的 Mooncake Store。实验中 GPUStack 管理 Frontend、Mooncake 服务及 Playground 入口；DeepSeek 推理实例实际使用 Kubernetes Pod。脚本和模板反映该混合部署方式。
 
@@ -50,13 +50,31 @@ python3 scripts/verify-shared-prefix.py --frontend http://FRONTEND_HOST:PORT --w
 
 对每个新前缀，writer 和 reader 应命中指定的不同实例。记录 `prompt_tokens`、`cached_tokens` 和输出，并结合两侧 Pod 日志中的 `load_get` 判断跨节点读取。使用 GPUStack Playground 可验证入口与基础对话链路。
 
+### TCP 共享缓存与重新 Prefill 对照
+
+先启动两实例与独立 Store，确认读取端位于 Store 的另一节点；使用 `/health` 获取 writer 和 reader ID。下列脚本按约 3.9K / 6.8K 两档生成不同前缀，每档 10 组，每个 writer 预热后等待 8 秒，计时 reader 的远程命中和随后本地命中。`first_content_ms` 是从客户端发出请求到收到首个非空输出的时间，预热和等待不计入；客户端经同一网络路径访问 Frontend。
+
+```bash
+python3 scripts/benchmark-mooncake.py --frontend http://FRONTEND_HOST:PORT --data-dir benchmark-results --mode shared --writer WRITER_ID --reader READER_ID --count 10
+```
+
+保留数据目录，在**同一读取节点**关闭 `--kv-transfer-config` 后重建推理实例，获取新的 reader ID，使用相同 Frontend 和数据目录运行重新 Prefill 对照。重建后先用不属于样本的请求预热模型，再执行：
+
+```bash
+python3 scripts/benchmark-mooncake.py --frontend http://FRONTEND_HOST:PORT --data-dir benchmark-results --mode baseline --reader NEW_READER_ID
+```
+
+两阶段顺序执行，使用同一批合成输入和固定输出上限 16 token，逐条核对实际落点、输入 token、缓存 token、完成 token 和输出。默认生成的结果包含合成提示词及实例 ID，留在本地；公开前自行检查。该小样本单并发测试用于观察首字延迟，不代表吞吐或生产负载下的结果。
+
 ## 6. 判据与复算
 
 实验定向 A→B、B→A 各 5 对：每个 writer 缓存为 0；10 个 reader 均返回 1,280 个缓存 token。两个实例在对应时间窗口记录 `load_get`，失败键和错误数为 0。读取日志尚未与每个外部请求 ID 逐一关联。一对请求的 writer、reader 均返回空文本，因此该对只用于缓存字段观察；简单 1+1 回答由另一次 Playground 请求验证。
+
+TCP 性能对照（单并发、每档 10 组、中位数）：约 3.9K 输入时，重新 Prefill 666.07 ms、远程缓存 457.00 ms、本地缓存 301.97 ms；约 6.8K 输入时分别为 1048.09、588.84 和 440.42 ms。远程缓存相比重新 Prefill 的首字延迟分别降低 31.39% 和 43.82%。Store 为另一节点上的 2 GiB 主机内存池，未启用磁盘层；不包含写端预热与等待时间。
 
 ## 7. 已知坑
 
 - 不要将 MooncakeStoreConnector 的跨请求共享缓存与 P/D 阶段间 KV 传输混为一谈；本实验为两个聚合实例，不是 P/D 分离。
 - 首次配置因 `expandable_segments:True` 与 MooncakeStoreConnector 不兼容而退出；实验最终未启用该设置。
 - 独立 Master 的 admin 端口需要按环境避让；实际参数可参见 provider 模板。节点、网络与资源限制必须符合本地集群设置。
-- 未进行正式性能基准或任务精度评估；Frontend 元数据持久化和完整镜像构建仍需独立完成。SGLang + DeepSeek 在本次 A100 镜像中未通过，不属于此处已验证组合。
+- 已补充单并发 TCP 首字延迟对照；任务精度和并发吞吐尚需评估；Frontend 元数据持久化和完整镜像构建仍需独立完成。SGLang + DeepSeek 在本次 A100 镜像中未通过，不属于此处已验证组合。

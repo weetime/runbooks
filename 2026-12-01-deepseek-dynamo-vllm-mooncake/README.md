@@ -50,6 +50,30 @@ python3 scripts/verify-shared-prefix.py --frontend http://FRONTEND_HOST:PORT --w
 
 对每个新前缀，writer 和 reader 应命中指定的不同实例。记录 `prompt_tokens`、`cached_tokens` 和输出，并结合两侧 Pod 日志中的 `load_get` 判断跨节点读取。使用 GPUStack Playground 可验证入口与基础对话链路。
 
+### 大容量缓存池与活跃工作集对照
+
+使用 32K 最大上下文、两组独立的 Mooncake Store（例如 2 GiB 和 256 GiB），各组在写入端和读取端接入相同的 Store。先启动两个推理实例，从 Frontend 的 `/health` 获取两个 `backend.generate` 实例 ID。确保读取端在该组测试开始时没有目标前缀的本地缓存；更换 Store 时重建推理实例并重新获取 ID。
+
+以下命令在数据目录生成并保存 100 条约 15.9K token 的不同合成长前缀。先写完全部前缀，等待异步写入，再由另一实例按相同顺序读取；脚本验证实际请求落点并记录首个非空输出延迟、缓存 token 和完成状态。
+
+```bash
+python3 scripts/benchmark-mooncake-capacity.py \
+  --frontend http://FRONTEND_HOST:PORT --data-dir capacity-results \
+  --mode 256g --phase both --writer WRITER_ID --reader READER_ID
+```
+
+重建实例并切换到独立的 2 GiB Store，保留相同的数据目录，使用 `--mode 2g` 重复；最后在同一读取节点关闭 `--kv-transfer-config` 重建实例，用相同数据目录和新实例 ID 运行无共享缓存基线：
+
+```bash
+python3 scripts/benchmark-mooncake-capacity.py \
+  --frontend http://FRONTEND_HOST:PORT --data-dir capacity-results \
+  --mode baseline --reader NEW_READER_ID
+```
+
+各组结果分别写入 `256g-results.json`、`2g-results.json` 和 `baseline-results.json`。为观察是否发生容量淘汰，在读取前后采集 Store Master 的 `master_allocated_bytes`、`master_total_capacity_bytes` 和 `master_evicted_size_bytes` 指标。使用一批全新缓存池，避免上一次运行的遗留数据影响命中结果。
+
+本次 100 条样本的实际缓存工作集约 3.00 GiB。256 GiB 组读取 100/100 命中，首字延迟 P50 为 751.74 ms、P95 为 856.76 ms；关闭 Mooncake 时分别为 2,152.22 ms、2,233.14 ms，P50 降低 65.07%。2 GiB 组在该顺序重访负载下 0/100 命中，P50 为 2,182.43 ms；读取前累计淘汰约 1.26 GiB。256 GiB 是配置容量而非实际缓存占用。结果基于单并发、合成输入和 TCP，不包含写端预热。
+
 ### TCP 共享缓存与重新 Prefill 对照
 
 先启动两实例与独立 Store，确认读取端位于 Store 的另一节点；使用 `/health` 获取 writer 和 reader ID。下列脚本按约 3.9K / 6.8K 两档生成不同前缀，每档 10 组，每个 writer 预热后等待 8 秒，计时 reader 的远程命中和随后本地命中。`first_content_ms` 是从客户端发出请求到收到首个非空输出的时间，预热和等待不计入；客户端经同一网络路径访问 Frontend。

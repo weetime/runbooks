@@ -1,4 +1,4 @@
-# DeepSeek × Dynamo × vLLM × Mooncake 跨节点缓存复用
+# DeepSeek 大模型多实例部署：vLLM 如何接入 Mooncake 共享 KV Cache
 
 本文配套功能实验：两个节点各运行一个 DeepSeek-V4.1-Flash-1017 TP8 实例，由 Dynamo Frontend 路由，vLLM MooncakeStoreConnector 读写独立的 Mooncake Store。实验中 GPUStack 管理 Frontend、Mooncake 服务及 Playground 入口；DeepSeek 推理实例实际使用 Kubernetes Pod。脚本和模板反映该混合部署方式。
 

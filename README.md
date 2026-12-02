@@ -14,4 +14,4 @@
 
 | [2026-12-01-gpustack-dynamo-hicache-ha](./2026-12-01-gpustack-dynamo-hicache-ha) | 从 KV Cache 复用到 P/D 分离：大模型多节点推理与故障恢复实践 |
 
-| [2026-12-01-deepseek-dynamo-vllm-mooncake](./2026-12-01-deepseek-dynamo-vllm-mooncake) | DeepSeek × Dynamo × vLLM × Mooncake 跨节点缓存复用实践 |
+| [2026-12-01-deepseek-dynamo-vllm-mooncake](./2026-12-01-deepseek-dynamo-vllm-mooncake) | DeepSeek 大模型多实例部署：vLLM 如何接入 Mooncake 共享 KV Cache |

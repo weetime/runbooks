@@ -1,0 +1,14 @@
+NODE_A=node-a
+NODE_B=node-b
+GPUSTACK_CLUSTER=example-cluster
+GPUSTACK_WORKER=worker-b
+DEEPSEEK_MODEL_PATH=/models/DeepSeek-V4.1-Flash-1017
+LOCAL_MODEL_PATH=/models/Qwen3-8B
+DEEPSEEK_VLLM_IMAGE=registry.example.org/your-deepseek-dynamo-vllm:tag
+DYNAMO_SGLANG_IMAGE=nvcr.io/nvidia/ai-dynamo/sglang-runtime:1.6.2
+ETCD_HOST=etcd.example.internal
+ETCD_PORT=2379
+MOONCAKE_HOST=mooncake.example.internal
+MOONCAKE_PORT=50051
+FRONTEND_HOST=frontend.example.internal
+FRONTEND_PORT=8000

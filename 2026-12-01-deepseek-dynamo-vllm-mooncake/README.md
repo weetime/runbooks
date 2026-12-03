@@ -50,6 +50,26 @@ python3 scripts/verify-shared-prefix.py --frontend http://FRONTEND_HOST:PORT --w
 
 对每个新前缀，writer 和 reader 应命中指定的不同实例。记录 `prompt_tokens`、`cached_tokens` 和输出，并结合两侧 Pod 日志中的 `load_get` 判断跨节点读取。使用 GPUStack Playground 可验证入口与基础对话链路。
 
+### 同一文档、不同问题的跨节点补测
+
+共享缓存模式下，使用 Dynamo Frontend 的 `/health` 获取两个 `backend.generate` 实例 ID，指定写入和读取落在不同节点。脚本生成 30 份合成长文档，每份文档的写入问题和读取问题不同；先写入全部文档并等待异步写入，再逐条跨节点读取：
+
+```bash
+python3 scripts/benchmark-different-questions.py \
+  --frontend http://FRONTEND_HOST:PORT --data-dir rag-results \
+  --mode shared --writer WRITER_ID --reader READER_ID
+```
+
+在同一读取节点关闭 Mooncake Connector 并重建实例，保留 `rag-results` 和其中的 `dataset.json`，获取新的实例 ID 后运行基线：
+
+```bash
+python3 scripts/benchmark-different-questions.py \
+  --frontend http://FRONTEND_HOST:PORT --data-dir rag-results \
+  --mode baseline --reader NEW_READER_ID
+```
+
+本次单并发读取中，30 次共享缓存读取全部命中，每次复用 15,872 token；关闭 Connector 后 30 次缓存 token 均为 0。整体 TTFT P50 从 2,201.49 ms 降至 847.90 ms，读取阶段请求吞吐从 0.361 req/s 到 0.679 req/s；读取输入约 15.9K token，输出固定 16 token，计时不包含写入端预热。30 份文档分为三个各 10 份的批次，三个批次共享一次实例启动和同一个 Store。
+
 ### GPUStack Benchmarks 并发压测
 
 先在 GPUStack 中为 Dynamo Frontend 建立可访问的模型路由。压测目标选择 **Route (deployment)**；运行器使用目标模型实例所在 Worker 可读的 tokenizer，本实验的入口使用与 DeepSeek-V4.1-Flash-1017 相同的 tokenizer。基线、2 GiB 与 256 GiB 三组均以相同配置创建，切换共享缓存时重建推理实例，并在每组开始前使用独立、空的 Store。

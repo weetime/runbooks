@@ -128,7 +128,28 @@ TCP 性能对照（单并发、每档 10 组、中位数）：约 3.9K 输入时
 
 ## 7. 已知坑
 
-- 不要将 MooncakeStoreConnector 的跨请求共享缓存与 P/D 阶段间 KV 传输混为一谈；本实验为两个聚合实例，不是 P/D 分离。
+- 不要将 MooncakeStoreConnector 的跨请求共享缓存与 P/D 阶段间 KV 传输混为一谈；前述共享缓存实验使用两个聚合实例；后续拓扑补测单独验证 P/D 分离。
 - 首次配置因 `expandable_segments:True` 与 MooncakeStoreConnector 不兼容而退出；实验最终未启用该设置。
 - 独立 Master 的 admin 端口需要按环境避让；实际参数可参见 provider 模板。节点、网络与资源限制必须符合本地集群设置。
-- 已补充单并发 TCP 首字延迟对照；任务精度和并发吞吐尚需评估；Frontend 元数据持久化和完整镜像构建仍需独立完成。SGLang + DeepSeek 在本次 A100 镜像中未通过，不属于此处已验证组合。
+- 本文 DeepSeek 实验使用 vLLM；SGLang 与该模型的组合需要单独验证。Frontend 元数据持久化与面向生产的完整镜像构建也需要按目标环境完成。
+
+## 8. 双节点拓扑补测与缓存事件兼容性
+
+补测将每个推理实例的 GPU KV Cache 限为每卡 4 GiB，以形成可控的缓存容量压力。比较 Dynamo 缓存感知路由、接入 Mooncake Store 的双副本，以及 NIXL/TCP 1P1D。限额为实验设置，不是整卡默认配置。Mooncake Store 和 P/D 阶段间传输是独立链路。
+
+本次定制 vLLM 镜像缺少 Dynamo 期望的 `get_kv_cache_group_metadata` 方法。前端回退到 32-token 块，而引擎主 MLA 缓存组使用 128-token 块，路由索引出现父块缺失。`scripts/vllm-cache-group-metadata-compat.patch` 是针对本次镜像内部结构的**实验适配补丁**；它读取该引擎调度器的实际缓存组及块大小。不要将该补丁视为通用 vLLM 配置，使用前应核对镜像源码、补丁适用性和实际缓存组，再通过本地镜像构建或可控文件挂载应用。
+
+本次验证所用原始 `vllm/v1/engine/core.py` 的 SHA-256 为 `47c26f2e3f8432c0463d60ccf80935aa6cfed1c68a97266759afddb0e6ff9388`。在镜像内 Python 的 `site-packages` 目录下，可先核对文件并检查补丁：
+
+```bash
+sha256sum vllm/v1/engine/core.py
+patch --dry-run -p0 < /path/to/runbook/scripts/vllm-cache-group-metadata-compat.patch
+```
+
+核对通过后，应将补丁应用到独立实验镜像并重新启动实例；不要直接修改正在服务的容器文件。
+
+推理实例启用 KV 事件并保持相同的哈希种子，显式设置 `--block-size 128` 后，检查 Frontend 的 `dynamo_frontend_model_kv_cache_block_size`、`dynamo_component_router_kv_best_eligible_cached_prefix_tokens_total` 与引擎 `cached_tokens`；通过先定向预热一个实例、再让路由器为相同前缀的请求选择实例来验证。块大小需要以实际模型缓存组为准，不应对其他模型直接照搬。
+
+共享池应分别检查写入、外部命中及批量读取，而不是把所有本地缓存命中都计为 Mooncake 收益。本次 3 组定向跨实例读取均复用 15,872 token；受控的大工作集和热点随机负载未观察到共享池读取，不能根据这两组的性能变化归因共享缓存。
+
+本次使用 GPUStack Benchmarks 的固定种子、并发 4 / 8。大工作集每档目标 300 请求、重复两个种子；热点工作集每档目标 200 请求；长输出每档目标 100 请求。第二轮共享缓存并发 4 的结果统计 299 个成功请求，1P1D 长输出并发 8 统计 99 个成功请求；两档统计错误数均为 0，日志出现未关闭连接提示，少计原因尚未确定。故障测试中单实例退出后 48 个新请求均成功，实例恢复后重新注册；未测试中断中的请求续写。

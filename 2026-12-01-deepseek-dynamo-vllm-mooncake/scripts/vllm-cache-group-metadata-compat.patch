@@ -1,0 +1,17 @@
+--- vllm/v1/engine/core.py
++++ vllm/v1/engine/core.py
+@@ -458,0 +459,14 @@
++
++    def get_kv_cache_group_metadata(self):
++        """Expose this runtime's cache group metadata to Dynamo."""
++        cache_manager = self.scheduler.kv_cache_manager
++        groups = cache_manager.kv_cache_config.kv_cache_groups
++        managers = cache_manager.coordinator.single_type_managers
++        result = []
++        for idx, (group, manager) in enumerate(zip(groups, managers, strict=True)):
++            spec = group.kv_cache_spec
++            spec_name = type(spec).__name__
++            kind = {"MLAAttentionSpec": "mla_attention", "FullAttentionSpec": "full_attention", "SlidingWindowMLASpec": "sliding_window_mla", "SlidingWindowSpec": "sliding_window"}.get(spec_name, "unknown")
++            result.append({"group_idx": idx, "kind": kind, "block_size": manager.block_size, "sliding_window": getattr(spec, "sliding_window", None)})
++        logger.info("Dynamo cache group metadata (experimental adapter): %s", result)
++        return result

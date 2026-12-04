@@ -146,7 +146,15 @@ sha256sum vllm/v1/engine/core.py
 patch --dry-run -p0 < /path/to/runbook/scripts/vllm-cache-group-metadata-compat.patch
 ```
 
-核对通过后，应将补丁应用到独立实验镜像并重新启动实例；不要直接修改正在服务的容器文件。
+核对通过后，可在 Runbook 根目录构建包含补丁的独立实验镜像。基础镜像需要是本次适配 DeepSeek 和 A100 的 Dynamo/vLLM 镜像；如果要验证 1P1D，基础镜像还需要包含已验证的 NIXL 依赖。
+
+```bash
+docker build --build-arg BASE_IMAGE=your-deepseek-dynamo-vllm:tag \
+  -f templates/Dockerfile.cache-metadata \
+  -t your-deepseek-dynamo-vllm:kv-metadata .
+```
+
+该 Dockerfile 检查原始源码 SHA-256 并应用补丁；源文件不匹配时构建会失败。两节点分别准备镜像后，可在 GPUStack 或 Kubernetes 的实验配置中引用；不要直接修改正在服务的容器文件。
 
 推理实例启用 KV 事件并保持相同的哈希种子，显式设置 `--block-size 128` 后，检查 Frontend 的 `dynamo_frontend_model_kv_cache_block_size`、`dynamo_component_router_kv_best_eligible_cached_prefix_tokens_total` 与引擎 `cached_tokens`；通过先定向预热一个实例、再让路由器为相同前缀的请求选择实例来验证。块大小需要以实际模型缓存组为准，不应对其他模型直接照搬。
 

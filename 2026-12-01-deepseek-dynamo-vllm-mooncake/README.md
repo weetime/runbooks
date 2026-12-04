@@ -221,3 +221,15 @@ kubectl -n dynamo-mooncake-lab get pods -o wide
 **验证共享读取与 P/D 交接：** 先发送长前缀请求并等待 Store 写入，记录实例 ID、缓存 token 和 NIXL 传输；重建 Prefill 清除本地缓存，保留同一个 Store，再发送相同前缀、不同问题。读取端查看缓存 token 与 Prefill 的 `MooncakeStoreConnector load_get` 计数、失败数，同时在 Decode 日志核对 NIXL 成功传输。重建后应重新确认 Prefill 已注册。命中信息应与 Store 日志交叉检查。
 
 2026-12-04 功能验证使用独立 Docker Frontend 与 64 GiB 内存 Store、Kubernetes 推理 Pod；实跑时加了本集群整卡资源池注解。修复握手地址后，两份约 15K token 长文档各完成写入、Prefill 重建和跨请求读取；读取请求各复用 15,104 token，Store 记录读取且无失败，Decode 对两次请求合计记录 16 次成功传输（8 个 TP rank × 2）。该结果是功能验证，不作为性能收益结论。模板依据实跑配置整理并完成渲染及结构检查；GPUStack UI 创建该组合及从公开模板重新部署尚需单独验证。
+
+
+### 9.1 长前缀复用的配对对照
+
+在两台服务器各使用 8 张 A100、TP8、TCP、64 GiB Mooncake 主机内存池及每 GPU 4 GiB KV 限额的条件下，以单并发发送 20 条不同的合成长文档请求（每条输入 15,226 token、输出 32 token）。基线使用纯 1P1D 并以冷前缀运行；共享组先写入同一批前缀，等待写入完成，重启 Prefill 清除本地缓存，再按相同顺序读取。请求均直连 Dynamo Frontend，计时从发起请求到收到首个非空输出。
+
+| 拓扑 | 有效请求 | 共享前缀命中 | TTFT P50 | TTFT P95（最近秩） |
+| --- | ---: | ---: | ---: | ---: |
+| 纯 1P1D，冷前缀 | 20 / 20 | 0 / 20 | 2,018.48 ms | 2,033.15 ms |
+| 1P1D + Mooncake，预热后读取 | 20 / 20 | 20 / 20 | 675.67 ms | 699.10 ms |
+
+共享组每次复用 15,104 token，Mooncake 读取记录的失败数为 0；Decode 侧记录 NIXL 成功传输。上述计时不包含共享池预热和 Prefill 重启；这是一轮合成工作集、单并发对照，应结合实际前缀重复率、并发、共享池容量、预热成本与网络条件评估。GPUStack Playground 另行验证了通过模型入口调用该组合。

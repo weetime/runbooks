@@ -165,7 +165,7 @@ docker rm deepseek-compat
 
 模板从实验 Pod 整理，保留 32K 上下文、128-token block、每 GPU 4 GiB KV 限额、TP8 和 Engram CPU offload 等压测参数。节点需有 8 张可调度 GPU、可读取模型的宿主机路径和具备 NIXL 1.3.2 及 DeepSeek/A100 适配的镜像；Frontend 需能访问模型元数据。GPU KV 限额用于本次受控实验，不代表推荐生产配置。
 
-实测通过 ConfigMap 挂载缓存组元数据补丁；这里改为要求补丁已封装到镜像，因此无需该 ConfigMap。可使用 `swr.cn-north-4.myhuaweicloud.com/runner/dynamo-vllm-deepseek:1.6.2-nixl132-kv128`，或自行准备具备相同补丁与依赖的兼容镜像。封装镜像只做过内容及依赖检查；本节模板经过渲染和配置结构检查，尚未用封装镜像重新完成端到端部署验证。
+实测通过 ConfigMap 挂载缓存组元数据补丁；这里改为要求补丁已封装到镜像，因此无需该 ConfigMap。可使用 `swr.cn-north-4.myhuaweicloud.com/runner/dynamo-vllm-deepseek:1.6.2-nixl132-kv128`，或自行准备具备相同补丁与依赖的兼容镜像。封装镜像已在两台 A100 以该 Pod 模板完成 1P1D 生成与 NIXL/TCP KV 传输冒烟验证；实际运行时按集群要求为 Pod 添加了整卡资源池注解。Frontend 本次以独立 Docker 实例运行，尚未重新通过 GPUStack UI 创建 provider。冒烟验证不代表性能基准或模型精度验收。
 
 ### 8.1 渲染并创建
 
@@ -186,7 +186,7 @@ kubectl apply -f rendered/05-deepseek-1p1d.yaml
 kubectl -n dynamo-mooncake-lab get pods -o wide
 ```
 
-模板使用 `hostNetwork` 和 `hostIPC`，须按集群实际情况检查端口、资源隔离和 GPU 可用性。确保两个 Pod 与 Frontend、etcd 网络互通；Frontend 运行时镜像、模型元数据与两侧模型版本也需匹配。
+模板使用 `hostNetwork` 和 `hostIPC`，须按集群实际情况检查端口、资源隔离和 GPU 可用性。如果集群通过 GPU 资源池调度，还需要在两个 Pod 的 metadata 中填写本集群指定的资源池注解；默认资源池不存在时 Pod 无法调度。确保两个 Pod 与 Frontend、etcd 网络互通；Frontend 运行时镜像、模型元数据与两侧模型版本也需匹配。
 
 ### 8.2 验证阶段交接与压测
 

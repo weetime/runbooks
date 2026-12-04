@@ -139,22 +139,19 @@ TCP 性能对照（单并发、每档 10 组、中位数）：约 3.9K 输入时
 
 本次定制 vLLM 镜像缺少 Dynamo 期望的 `get_kv_cache_group_metadata` 方法。前端回退到 32-token 块，而引擎主 MLA 缓存组使用 128-token 块，路由索引出现父块缺失。`scripts/vllm-cache-group-metadata-compat.patch` 是针对本次镜像内部结构的**实验适配补丁**；它读取该引擎调度器的实际缓存组及块大小。不要将该补丁视为通用 vLLM 配置，使用前应核对镜像源码、补丁适用性和实际缓存组，再通过本地镜像构建或可控文件挂载应用。
 
-本次验证所用原始 `vllm/v1/engine/core.py` 的 SHA-256 为 `47c26f2e3f8432c0463d60ccf80935aa6cfed1c68a97266759afddb0e6ff9388`。在镜像内 Python 的 `site-packages` 目录下，可先核对文件并检查补丁：
+本次验证所用原始 `vllm/v1/engine/core.py` 的 SHA-256 为 `47c26f2e3f8432c0463d60ccf80935aa6cfed1c68a97266759afddb0e6ff9388`。可基于已有镜像创建临时容器，在副本中应用补丁并提交为新镜像；基础镜像需要已适配 DeepSeek 和 A100，验证 1P1D 时还需要包含兼容的 NIXL 依赖：
 
 ```bash
-sha256sum vllm/v1/engine/core.py
-patch --dry-run -p0 < /path/to/runbook/scripts/vllm-cache-group-metadata-compat.patch
+docker create --name deepseek-compat your-deepseek-dynamo-vllm:tag
+docker cp deepseek-compat:/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py /tmp/deepseek-core.py
+sha256sum /tmp/deepseek-core.py
+patch /tmp/deepseek-core.py < scripts/vllm-cache-group-metadata-compat.patch
+docker cp /tmp/deepseek-core.py deepseek-compat:/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py
+docker commit deepseek-compat your-deepseek-dynamo-vllm:kv-metadata
+docker rm deepseek-compat
 ```
 
-核对通过后，可在 Runbook 根目录构建包含补丁的独立实验镜像。基础镜像需要是本次适配 DeepSeek 和 A100 的 Dynamo/vLLM 镜像；如果要验证 1P1D，基础镜像还需要包含已验证的 NIXL 依赖。
-
-```bash
-docker build --build-arg BASE_IMAGE=your-deepseek-dynamo-vllm:tag \
-  -f templates/Dockerfile.cache-metadata \
-  -t your-deepseek-dynamo-vllm:kv-metadata .
-```
-
-该 Dockerfile 检查原始源码 SHA-256 并应用补丁；源文件不匹配时构建会失败。两节点分别准备镜像后，可在 GPUStack 或 Kubernetes 的实验配置中引用；不要直接修改正在服务的容器文件。
+仅在原始文件哈希与上述值一致时应用补丁。两节点分别准备新镜像后，可在 GPUStack 或 Kubernetes 实验配置中引用，不修改正在服务的容器。
 
 推理实例启用 KV 事件并保持相同的哈希种子，显式设置 `--block-size 128` 后，检查 Frontend 的 `dynamo_frontend_model_kv_cache_block_size`、`dynamo_component_router_kv_best_eligible_cached_prefix_tokens_total` 与引擎 `cached_tokens`；通过先定向预热一个实例、再让路由器为相同前缀的请求选择实例来验证。块大小需要以实际模型缓存组为准，不应对其他模型直接照搬。
 

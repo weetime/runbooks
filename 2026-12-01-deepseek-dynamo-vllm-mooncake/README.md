@@ -158,3 +158,40 @@ docker rm deepseek-compat
 共享池应分别检查写入、外部命中及批量读取，而不是把所有本地缓存命中都计为 Mooncake 收益。本次 3 组定向跨实例读取均复用 15,872 token；受控的大工作集和热点随机负载未观察到共享池读取，不能根据这两组的性能变化归因共享缓存。
 
 本次使用 GPUStack Benchmarks 的固定种子、并发 4 / 8。大工作集每档目标 300 请求、重复两个种子；热点工作集每档目标 200 请求；长输出每档目标 100 请求。第二轮共享缓存并发 4 的结果统计 299 个成功请求，1P1D 长输出并发 8 统计 99 个成功请求；两档统计错误数均为 0，日志出现未关闭连接提示，少计原因尚未确定。故障测试中单实例退出后 48 个新请求均成功，实例恢复后重新注册；未测试中断中的请求续写。
+
+## 8. 1P1D：Prefill / Decode 分离部署
+
+`templates/05-deepseek-1p1d.yaml` 提供两个 Kubernetes Pod：节点 A 为 TP8 Prefill（`kv_producer`），节点 B 为 TP8 Decode（`kv_consumer`），使用 NIXL/UCX TCP 传输 KV。`templates/06-dynamo-pd-frontend-provider.yaml` 是 GPUStack Dynamo Frontend provider，使用 KV 感知路由；三个组件通过相同 etcd 和 `deepseek-pd-lab` 发现命名空间通信。这里的 KV 阶段传输不要求 Mooncake Store。
+
+模板从实验 Pod 整理，保留 32K 上下文、128-token block、每 GPU 4 GiB KV 限额、TP8 和 Engram CPU offload 等压测参数。节点需有 8 张可调度 GPU、可读取模型的宿主机路径和具备 NIXL 1.3.2 及 DeepSeek/A100 适配的镜像；Frontend 需能访问模型元数据。GPU KV 限额用于本次受控实验，不代表推荐生产配置。
+
+实测通过 ConfigMap 挂载缓存组元数据补丁；这里改为要求补丁已封装到镜像，因此无需该 ConfigMap。可使用 `swr.cn-north-4.myhuaweicloud.com/runner/dynamo-vllm-deepseek:1.6.2-nixl132-kv128`，或自行准备具备相同补丁与依赖的兼容镜像。封装镜像只做过内容及依赖检查；本节模板经过渲染和配置结构检查，尚未用封装镜像重新完成端到端部署验证。
+
+### 8.1 渲染并创建
+
+复制并修改 `values.local`，填写两个节点、模型宿主机路径、推理镜像、etcd 地址，以及 Frontend 运行时镜像。已存在该文件时直接检查配置。
+
+```bash
+cp values.example values.local
+python3 scripts/render.py 05-deepseek-1p1d.yaml \
+  --values values.local --output rendered/05-deepseek-1p1d.yaml
+python3 scripts/render.py 06-dynamo-pd-frontend-provider.yaml \
+  --values values.local --output rendered/06-dynamo-pd-frontend-provider.yaml
+```
+
+在 GPUStack **KV Cache → Manage Providers** 中合并 `rendered/06-dynamo-pd-frontend-provider.yaml`，创建 Dynamo DeepSeek 1P1D Frontend；启动后记录 Frontend 地址，检查它所用的 etcd 与 Pod 配置一致。确保 Kubernetes 命名空间 `dynamo-mooncake-lab` 已存在，然后在目标集群创建两个 Pod：
+
+```bash
+kubectl apply -f rendered/05-deepseek-1p1d.yaml
+kubectl -n dynamo-mooncake-lab get pods -o wide
+```
+
+模板使用 `hostNetwork` 和 `hostIPC`，须按集群实际情况检查端口、资源隔离和 GPU 可用性。确保两个 Pod 与 Frontend、etcd 网络互通；Frontend 运行时镜像、模型元数据与两侧模型版本也需匹配。
+
+### 8.2 验证阶段交接与压测
+
+先检查 Frontend 的 `/health` 和 Pod 日志，确认 Prefill、Decode 均已注册并就绪。通过 GPUStack 导入 `04-gpustack-entry.yaml`（将 `FRONTEND_HOST` 和 `FRONTEND_PORT` 指向此 P/D Frontend），创建模型路由，在 Playground 发起实际生成请求。结合请求返回的阶段标识和两端日志，确认 Prefill 与 Decode 分别落在不同实例，且 NIXL 兼容性及 KV 传输成功；单次 Playground 回复本身不足以证明阶段交接。
+
+在 **Benchmarks** 中选择该路由，用与聚合双副本一致的模型、GPU 数、输入输出长度、前缀分布、并发和随机种子执行对照。分别记录请求完成数、TTFT P50/P95、TPOT、请求吞吐及 NIXL 传输日志。长输入样例使用 120 个约 12K token 的前缀、3K token 输入和 64 token 输出，并发 4 / 8；长输出样例使用 512-token 前缀、1,024-token 输入和 512-token 输出。切换配置时检查缓存状态。
+
+本次实测结果与请求完成量见前述补测说明。TCP 实验结果不代表 RDMA 性能；两个阶段各一个实例时，单阶段故障会影响服务。

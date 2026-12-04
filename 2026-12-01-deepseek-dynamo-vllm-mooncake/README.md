@@ -195,3 +195,29 @@ kubectl -n dynamo-mooncake-lab get pods -o wide
 在 **Benchmarks** 中选择该路由，用与聚合双副本一致的模型、GPU 数、输入输出长度、前缀分布、并发和随机种子执行对照。分别记录请求完成数、TTFT P50/P95、TPOT、请求吞吐及 NIXL 传输日志。长输入样例使用 120 个约 12K token 的前缀、3K token 输入和 64 token 输出，并发 4 / 8；长输出样例使用 512-token 前缀、1,024-token 输入和 512-token 输出。切换配置时检查缓存状态。
 
 本次实测结果与请求完成量见前述补测说明。TCP 实验结果不代表 RDMA 性能；两个阶段各一个实例时，单阶段故障会影响服务。
+
+## 9. 1P1D + Mooncake Store 跨请求复用
+
+在 1P1D 上增加共享前缀缓存：Prefill 使用 `MultiConnector`，同时运行 `NixlConnector`（producer）与 `MooncakeStoreConnector`（`kv_both`）；Decode 使用 `NixlConnector`（consumer）。Prefill 为后续请求写入或读取 Mooncake Store，再通过 NIXL 将当前请求的 KV 交给 Decode。该组合使用 TCP 和同一 TP8 模型配置。
+
+`templates/07-deepseek-1p1d-mooncake.yaml` 含共享缓存配置及两个 Pod；`templates/08-dynamo-pd-store-frontend-provider.yaml` 为对应的 KV 路由 Frontend。使用独立的 Store 和 Dynamo 发现命名空间，准备支持实验中 DeepSeek 模型、NIXL 和 Mooncake 的镜像；在 values 文件中设置节点、模型路径、镜像、etcd 与 Mooncake Master 地址。确保 Frontend 可以读取模型元数据。
+
+```bash
+python3 scripts/render.py 07-deepseek-1p1d-mooncake.yaml \
+  --values values.local --output rendered/07-deepseek-1p1d-mooncake.yaml
+python3 scripts/render.py 08-dynamo-pd-store-frontend-provider.yaml \
+  --values values.local --output rendered/08-dynamo-pd-store-frontend-provider.yaml
+```
+
+在 GPUStack 的 **KV Cache → Manage Providers** 中合并 Frontend provider，创建并确保其 etcd 与模板一致。准备 Mooncake Master / Store，确保两个 Pod 可访问。按集群 GPU 资源池要求填写 Pod 注解，创建渲染后的资源，再检查 Frontend `/health` 和 Pod 日志。
+
+```bash
+kubectl apply -f rendered/07-deepseek-1p1d-mooncake.yaml
+kubectl -n dynamo-mooncake-lab get pods -o wide
+```
+
+当前实验镜像的 Dynamo 在 `MultiConnector` 包裹 `NixlConnector` 时不会自动设置 NIXL 跨节点握手地址；模板在 Prefill 侧通过 `status.hostIP` 显式设置 `VLLM_NIXL_SIDE_CHANNEL_HOST`。如果实际传输网络使用其他地址，应设置为 Decode 可访问的对应地址。这个参数需结合目标镜像版本和网络配置检查。
+
+**验证共享读取与 P/D 交接：** 先发送长前缀请求并等待 Store 写入，记录实例 ID、缓存 token 和 NIXL 传输；重建 Prefill 清除本地缓存，保留同一个 Store，再发送相同前缀、不同问题。读取端查看缓存 token 与 Prefill 的 `MooncakeStoreConnector load_get` 计数、失败数，同时在 Decode 日志核对 NIXL 成功传输。重建后应重新确认 Prefill 已注册。命中信息应与 Store 日志交叉检查。
+
+2026-12-04 功能验证使用独立 Docker Frontend 与 64 GiB 内存 Store、Kubernetes 推理 Pod；实跑时加了本集群整卡资源池注解。修复握手地址后，两份约 15K token 长文档各完成写入、Prefill 重建和跨请求读取；读取请求各复用 15,104 token，Store 记录读取且无失败，Decode 对两次请求合计记录 16 次成功传输（8 个 TP rank × 2）。该结果是功能验证，不作为性能收益结论。模板依据实跑配置整理并完成渲染及结构检查；GPUStack UI 创建该组合及从公开模板重新部署尚需单独验证。

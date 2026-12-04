@@ -1,0 +1,26 @@
+- name: Dynamo-Deepseek-PD-Store-Lab
+  display_name: Dynamo DeepSeek 1P1D Store Frontend (experimental)
+  source: community
+  description: Isolated frontend for DeepSeek experiments.
+  default_version: 1.6.2-lab
+  versions:
+    1.6.2-lab:
+      image: <DYNAMO_SGLANG_IMAGE>
+  components:
+    frontend:
+      topology: replicas
+      replicas: 1
+      attach_endpoint: true
+      gpu_access: false
+      ports:
+      - http
+      address_port: http
+      run_command: python3 -m dynamo.frontend --http-port {{ports.http}} --router-mode kv
+      env:
+        DYN_DISCOVERY_BACKEND: etcd
+        ETCD_ENDPOINTS: http://<ETCD_HOST>:<ETCD_PORT>
+        DYN_NAMESPACE: deepseek-pd-store-lab
+      health_check:
+        scheme: http
+        path: /health
+        target: http

@@ -233,3 +233,30 @@ kubectl -n dynamo-mooncake-lab get pods -o wide
 | 1P1D + Mooncake，预热后读取 | 20 / 20 | 20 / 20 | 675.67 ms | 699.10 ms |
 
 共享组每次复用 15,104 token，Mooncake 读取记录的失败数为 0；Decode 侧记录 NIXL 成功传输。上述计时不包含共享池预热和 Prefill 重启；这是一轮合成工作集、单并发对照，应结合实际前缀重复率、并发、共享池容量、预热成本与网络条件评估。GPUStack Playground 另行验证了通过模型入口调用该组合。
+
+## 10. 场景配方速查：从推理 Pod 到 GPUStack 入口
+
+以下模板由已验证的实验配置整理，节点名称、路径、服务地址和镜像通过 `values.local` 配置。先准备可访问的 etcd、两个节点各 8 张可用 A100、同版本模型权重，以及已包含缓存组元数据适配补丁的 DeepSeek/A100 vLLM 镜像；按集群资源池要求修改 Pod 注解。模板使用 host network 和 host IPC，应检查端口、节点网络及权限。Frontend 与推理 Pod 使用相同 etcd、发现命名空间并能读取模型元数据。模板的渲染和结构已验证；在新环境仍需按实际配置完成端到端验收。
+
+| 场景 | 推理 Pod 模板 | Frontend provider | 其他组件 |
+| --- | --- | --- | --- |
+| 双副本 + 缓存感知 | `09-deepseek-local-workers.yaml` | `10-dynamo-kv-frontend-provider.yaml` | etcd |
+| 双副本 + 共享缓存 | `11-deepseek-shared-workers.yaml` | `10-dynamo-kv-frontend-provider.yaml` | etcd、`03-mooncake-provider.yaml` |
+| 1P1D | `05-deepseek-1p1d.yaml` | `06-dynamo-pd-frontend-provider.yaml` | etcd、NIXL/UCX TCP |
+| 1P1D + 共享缓存 | `07-deepseek-1p1d-mooncake.yaml` | `08-dynamo-pd-store-frontend-provider.yaml` | etcd、Mooncake、NIXL/UCX TCP |
+
+`09` 和 `11` 依据补测 Pod 整理：32K 最大上下文、每卡 4 GiB KV 限额、128-token block 和 KV 事件。`09` 不连接共享池；`11` 开启 MooncakeStoreConnector，并通过 ConfigMap 配置共享池地址。这些是实验参数。`10` 将 Frontend 设为 `--router-mode kv`；原 `02` 模板为 round-robin，适用于此前轮询对照。
+
+例如，先在 `values.local` 填写 `NODE_A`、`NODE_B`、`DEEPSEEK_MODEL_PATH`、`DEEPSEEK_VLLM_IMAGE`、`ETCD_HOST`、`ETCD_PORT`，并渲染双副本配方：
+
+```bash
+python3 scripts/render.py 09-deepseek-local-workers.yaml --values values.local --output rendered/09-workers.yaml
+python3 scripts/render.py 10-dynamo-kv-frontend-provider.yaml --values values.local --output rendered/10-provider.yaml
+kubectl create namespace dynamo-mooncake-lab --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f rendered/09-workers.yaml
+kubectl -n dynamo-mooncake-lab get pods -o wide
+```
+
+在 GPUStack 的 **KV Cache → Manage Providers** 中将 `rendered/10-provider.yaml` 的 provider 合并到已有列表，创建 Frontend。将 Frontend 地址填入 values 文件后，渲染 `04-gpustack-entry.yaml`，在 **Deployments → Import YAML** 导入该 CPU 入口模型，在 Routes 将路由指向入口；随后通过 Playground 和 Benchmarks 访问。该入口是转发服务，模型权重由 Kubernetes 中的推理 Pod 加载。
+
+共享缓存配方还需先渲染 `03-mooncake-provider.yaml` 并通过 GPUStack 创建 Mooncake Master/Store，填写 `MOONCAKE_HOST` 和 `MOONCAKE_PORT`，再渲染并创建 `11-deepseek-shared-workers.yaml`。P/D 和 P/D + Mooncake 分别按表中模板及第 8、9 节配置 Frontend 与推理 Pod。切换实验拓扑前清理自己创建的上一组实验资源，并核对节点 GPU 可用性。

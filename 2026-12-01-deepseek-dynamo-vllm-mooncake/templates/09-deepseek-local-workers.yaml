@@ -1,0 +1,174 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deepseek-local-a
+  namespace: dynamo-mooncake-lab
+  labels:
+    app: deepseek-vllm-smoke
+spec:
+  restartPolicy: Never
+  hostNetwork: true
+  hostIPC: true
+  dnsPolicy: ClusterFirstWithHostNet
+  nodeSelector:
+    kubernetes.io/hostname: <NODE_A>
+  containers:
+  - name: dynamo-vllm
+    image: <DEEPSEEK_VLLM_IMAGE>
+    imagePullPolicy: IfNotPresent
+    command:
+    - python3
+    - -m
+    - dynamo.vllm
+    args:
+    - --model
+    - /model
+    - --served-model-name
+    - deepseek-v4.1-flash-1017
+    - --tensor-parallel-size
+    - '8'
+    - --max-model-len
+    - '32768'
+    - --block-size
+    - '128'
+    - --kv-cache-memory-bytes
+    - '4294967296'
+    - --max-num-batched-tokens
+    - '4096'
+    - --gpu-memory-utilization
+    - '0.90'
+    - --kv-cache-dtype
+    - fp8_ds_mla
+    - --engram-config
+    - '{"cpu_offload":true}'
+    - --enable-prefix-caching
+    - --disable-custom-all-reduce
+    - --tokenizer-mode
+    - deepseek_v41
+    - --kv-events-config
+    - '{"enable_kv_cache_events":true,"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'
+    env:
+    - name: DYN_DISCOVERY_BACKEND
+      value: etcd
+    - name: ETCD_ENDPOINTS
+      value: http://<ETCD_HOST>:<ETCD_PORT>
+    - name: DYN_NAMESPACE
+      value: deepseek-mooncake-smoke
+    - name: HF_HUB_OFFLINE
+      value: '1'
+    - name: TRANSFORMERS_OFFLINE
+      value: '1'
+    - name: VLLM_USE_V2_MODEL_RUNNER
+      value: '1'
+    - name: NCCL_ALGO
+      value: Ring
+    - name: NCCL_PROTO
+      value: Simple
+    - name: PYTHONHASHSEED
+      value: '0'
+    resources:
+      requests:
+        cpu: '8'
+        memory: 192Gi
+        nvidia.com/gpu: '8'
+      limits:
+        cpu: '32'
+        memory: 512Gi
+        nvidia.com/gpu: '8'
+    volumeMounts:
+    - name: model
+      mountPath: /model
+      readOnly: true
+  volumes:
+  - name: model
+    hostPath:
+      path: <DEEPSEEK_MODEL_PATH>
+      type: Directory
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deepseek-local-b
+  namespace: dynamo-mooncake-lab
+  labels:
+    app: deepseek-vllm-smoke
+spec:
+  restartPolicy: Never
+  hostNetwork: true
+  hostIPC: true
+  dnsPolicy: ClusterFirstWithHostNet
+  nodeSelector:
+    kubernetes.io/hostname: <NODE_B>
+  containers:
+  - name: dynamo-vllm
+    image: <DEEPSEEK_VLLM_IMAGE>
+    imagePullPolicy: IfNotPresent
+    command:
+    - python3
+    - -m
+    - dynamo.vllm
+    args:
+    - --model
+    - /model
+    - --served-model-name
+    - deepseek-v4.1-flash-1017
+    - --tensor-parallel-size
+    - '8'
+    - --max-model-len
+    - '32768'
+    - --block-size
+    - '128'
+    - --kv-cache-memory-bytes
+    - '4294967296'
+    - --max-num-batched-tokens
+    - '4096'
+    - --gpu-memory-utilization
+    - '0.90'
+    - --kv-cache-dtype
+    - fp8_ds_mla
+    - --engram-config
+    - '{"cpu_offload":true}'
+    - --enable-prefix-caching
+    - --disable-custom-all-reduce
+    - --tokenizer-mode
+    - deepseek_v41
+    - --kv-events-config
+    - '{"enable_kv_cache_events":true,"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'
+    env:
+    - name: DYN_DISCOVERY_BACKEND
+      value: etcd
+    - name: ETCD_ENDPOINTS
+      value: http://<ETCD_HOST>:<ETCD_PORT>
+    - name: DYN_NAMESPACE
+      value: deepseek-mooncake-smoke
+    - name: HF_HUB_OFFLINE
+      value: '1'
+    - name: TRANSFORMERS_OFFLINE
+      value: '1'
+    - name: VLLM_USE_V2_MODEL_RUNNER
+      value: '1'
+    - name: NCCL_ALGO
+      value: Ring
+    - name: NCCL_PROTO
+      value: Simple
+    - name: PYTHONHASHSEED
+      value: '0'
+    resources:
+      requests:
+        cpu: '8'
+        memory: 192Gi
+        nvidia.com/gpu: '8'
+      limits:
+        cpu: '32'
+        memory: 512Gi
+        nvidia.com/gpu: '8'
+    volumeMounts:
+    - name: model
+      mountPath: /model
+      readOnly: true
+  volumes:
+  - name: model
+    hostPath:
+      path: <DEEPSEEK_MODEL_PATH>
+      type: Directory

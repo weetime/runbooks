@@ -1,117 +1,150 @@
-# 910B4 推理测试：AISBench、真实对话、长文与 Agent
+# 910B4 一体化测试镜像：AISBench + 真实数据集
 
-**首次执行**：在已部署模型的 Linux 测试机上准备外部资产 → 按第 4 节设置环境变量 → 执行第 5 节的 `check` 和 `smoke` → 查看 `out/<运行编号>/summary.json`。已有服务无需重启。
+**只交付一个测试客户端镜像。** 测试人员无需克隆仓库、安装 Python、下载数据集或编辑评测配置。使用已有模型服务和 Docker 即可。镜像不包含推理引擎服务和模型权重，也不替你申请 NPU。
 
-[25 项标准测试矩阵](matrix.csv) 是选点与验收计划。**脚本自动执行其中 7 个冒烟用例**，不自动跑全量精度、容量、多卡调优或 24 小时稳定性。仓库不托管数据集、权重、镜像、凭据和原始结果。只有仓库而没有外部资产，不能直接跑完整冒烟。
+**已经导入镜像且本机已启动默认模型？** 在 Linux ARM64 测试机直接执行：
+
+```bash
+mkdir -p "$PWD/out"
+docker run --rm --network host -v "$PWD/out:/out" 910b4-aisbench:20261214-v1 smoke
+```
+
+默认服务为本机端口 8000 的 `Qwen2.5-0.5B-Instruct`。终端逐项打印结果，详见 `out/<运行编号>/summary.json`。初次使用从第 1 节开始；[25 项测试矩阵](matrix.csv) 是扩展计划，**镜像 v1 只自动执行第 5 节的 7 项冒烟**。
 
 ## 1. 硬件与镜像
 
-- 参考环境：单张昇腾 910B4、ARM64 Linux、vLLM Ascend、TP1、32K 窗口。测试客户端也可单独运行在能通过本机回环访问服务的 Linux 主机。使用本机 Docker Engine，非远程 Docker。
-- 服务端：使用已验证的模型推理镜像及匹配的驱动、CANN、权重。参考配置为 Qwen2.5-0.5B-Instruct、eager、Hermes 工具解析器。其他模型需按模板匹配解析器。
-- 客户端：Python 3.9+ 标准库、Docker、外部 AISBench 镜像。参考版本为 v3.1-20261013-master 的 ARM64 构建，镜像内需有 `/benchmark`、`ais_bench`、`python3`、GSM8K demo 配置及流式聊天 API。脚本不拉镜像，不给客户端挂 NPU。
-- 在授权窗口使用已分配的卡。集群先看调度分配，再看节点 `npu-smi info`；利用率为零不代表设备可用。不要在宿主机重复使用其他 Pod 的设备。
+- 客户端：Linux ARM64、Docker Engine。测试镜像约 2.71 GB，CPU 发压，不挂 NPU、Docker socket 或模型权重，不需要特权容器。
+- 服务端：参考环境为单张 910B4、vLLM Ascend、TP1、eager、32768 窗口。客户端通过 OpenAI 兼容接口访问服务。已有服务无需重启。
+- 从资产管理员取得 `910b4-aisbench-20261214-v1.tar.gz` 和同名的 `.sha256` 校验文件。归档不在 GitHub，也不假定公共仓库能拉取。
+
+在两个文件所在目录执行：
+
+```bash
+sha256sum -c 910b4-aisbench-20261214-v1.tar.gz.sha256 &&
+docker load -i 910b4-aisbench-20261214-v1.tar.gz
+export IMAGE=910b4-aisbench:20261214-v1
+docker image inspect "$IMAGE" --format '{{.Architecture}} {{.Id}}'
+docker run --rm --network none "$IMAGE" verify
+```
+
+校验失败不要继续。最后一条命令不需要模型服务，检查内置文件摘要和 AISBench 接口导入，成功打印 `OK: offline assets and AISBench API`。
+
+| v1 交付标识 | 值 |
+|---|---|
+| 压缩归档 SHA256 | `b045df5941b27e97f8a941c640af00793f2784cd8af882d6e7ac444a8dd40a7b` |
+| Docker 镜像 ID | `sha256:30932f09f4f7ff3e61c16ddb14d3b9e42e153ebcb1f28b0a2524c1bedf0c0904` |
 
 ## 2. 测试工具
 
-在仓库根目录执行：
+内置 AISBench v3.1-20261013-master ARM64 构建、精度和流式性能配置、业务请求驱动、工具调用与会话回放、结果汇总。直接运行 `docker run --rm "$IMAGE" --help` 可查看入口。每次容器执行完即退出，不在宿主机安装依赖。
 
-```bash
-cd 2026-12-14-910b4-aisbench
-python3 --version
-docker version
-python3 scripts/run.py --help
-```
-
-| 文件 | 作用 |
+| 子命令 | 使用时机 |
 |---|---|
-| [scripts/run.py](scripts/run.py) | 检查依赖、生成配置、调用客户端、核对结果、返回退出码 |
-| [configs/accuracy.py.in](configs/accuracy.py.in) | GSM8K demo，非流式，自然结束，输出上限 512 |
-| [configs/performance.py.in](configs/performance.py.in) | 同一 demo，流式，固定输出 128，C1 |
-| [scripts/agent_replay.py](scripts/agent_replay.py) | 在 AISBench 容器内按会话串行回放，校验工具参数、实际回复和反馈 ID |
-| [matrix.csv](matrix.csv) | 各档长度、并发、样本量、工具、验收重点；非脚本配置文件 |
-
-若镜像由离线包提供，先按资产方的清单核对哈希。Docker save 格式用 `docker load -i "$AIS_ARCHIVE"`，从输出填入镜像名及标签；不要将服务端 OCI 包当作客户端镜像。已安装可跳过导入。
+| `verify` | 交付验包，断网也能运行 |
+| `check` | 连接服务，检查输入、tokenizer 文件和模型 ID，不发推理请求 |
+| `smoke` | 按 T01–T07 顺序跑一遍 |
+| 第 5 节单项名 | 单独复测，只执行该项及必要前置门禁 |
 
 ## 3. 测试数据集
 
-从数据管理员取得以下文件，保留目录层级。路径相对 `DATA_DIR`；无需复制进仓库。**正式集与冒烟子集分开管理。**
-
-| 路径 | 必需内容 |
+| 镜像内数据 | 使用范围 |
 |---|---|
-| `gsm8k/train.jsonl`、`gsm8k/test.jsonl` | 原始 GSM8K 普通版，每行有 question、answer；test 全集 1319 条，冒烟只用 demo 前 8 条 |
-| `sharegpt/standard-sharegpt128.jsonl` | ShareGPT V3 固定子集，首条有非空 messages 数组，元素为 role/content |
-| `rag/standard-rag128.jsonl` | LongBench 固定问答，messages 已含上下文和问题，answers 为可接受答案字符串数组 |
-| `longcontext/32k/c4/requests.jsonl` | PG-19 真实连续原文，首行 question 含任务指令，至少 64000 字符；冒烟只取该字段前 64000 **字符** |
-| `agent/agent_public_coding_gate.jsonl` | 两行，session_id 不同，context_mode 为 deltas_without_responses，turns 各 3 轮；首轮 messages 以 system 开始，后续每轮仅 1 条 user 录制观察 |
+| GSM8K 普通版 train/test | 采用 AISBench demo 前 8 题，不是全量 1319 题评分 |
+| ShareGPT V3 128 条固定子集 | 首条真实消息，观察自然结束和截断 |
+| LongBench 128 条带答案子集 | 首条已提供上下文的问答，不含检索库 |
+| PG-19 32K 档请求集 | 首条含任务提示的前 64000 **字符**，长度以服务返回的 token 数为准 |
+| Coding Agent 门禁集 | 2 个独立会话，各 3 轮；只回灌录制观察，不执行模型生成的命令 |
 
-每个 JSONL 行为一个 UTF-8 JSON 对象。固定原始样本顺序，记录数据版本和选择规则。只有官方原始包时，须先由资产方完成筛选及上述格式转换；改名不能替代转换。Agent 回放**不执行模型生成的命令**，也不加载真实仓库。
+镜像内置默认模型的 tokenizer。其他模型在性能测试时只读挂载匹配版本的 tokenizer 目录（含 tokenizer.json、模板和必要词表），不能混用默认分词器。权重、全量 Agent、视觉、超长上下文和其他专项资产不在 v1 用例内。
 
 ## 4. 起服务
 
-下列命令在同一 Bash 会话执行。把路径替换为本机绝对路径。客户端与服务使用相同版本的 tokenizer；仅挂载可信目录。不要把私有配置提交到仓库。
+先在同一终端设置变量。默认服务使用如下配置：
 
 ```bash
-export DATA_DIR=/path/to/datasets
-export TOKENIZER_DIR=/path/to/model-or-tokenizer
-export AIS_IMAGE='your-aisbench-image:tag'
-export MODEL='Qwen2.5-0.5B-Instruct'
+export IMAGE=910b4-aisbench:20261214-v1
+export MODEL=Qwen2.5-0.5B-Instruct
 export PORT=8000
-docker image inspect "$AIS_IMAGE" --format '{{.Id}}'
+mkdir -p "$PWD/out"
+docker run --rm --network host -e MODEL -e PORT "$IMAGE" check
 ```
 
-若已有服务，直接使用它在 `/v1/models` 返回的精确 ID 设置 MODEL。否则，在**已分配单卡且装有推理框架的环境**执行以下参考命令，另开终端继续测试并重新导出以上变量：
+`MODEL` 必须与服务 `/v1/models` 返回的 ID 相同。访问地址为本机回环，远端服务请使用已授权的本地转发。v1 不管理鉴权，不要为跑测试关闭生产鉴权或开放公网访问。
+
+若**没有服务**，由服务管理员在已分配且安装好 vLLM Ascend 的环境另开终端，设置权重目录后参考以下命令，待服务就绪再执行上面的 check：
 
 ```bash
 export MODEL_DIR=/path/to/weights
-vllm serve "$MODEL_DIR" --served-model-name "$MODEL" \
-  --host 127.0.0.1 --port "$PORT" --tensor-parallel-size 1 \
+vllm serve "$MODEL_DIR" --served-model-name Qwen2.5-0.5B-Instruct \
+  --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 \
   --max-model-len 32768 --gpu-memory-utilization 0.75 --enforce-eager \
   --enable-auto-tool-choice --tool-call-parser hermes
 ```
 
-只支持无鉴权的本机 HTTP 回环接口。远程服务使用已授权的本地转发，不能通过关闭生产鉴权或把服务暴露到公网来适配。脚本不创建、删除或重启服务。
+只使用已授权资源，核对调度分配和节点实际 NPU 占用。其他模型按其模板选工具解析器。只在自己启动服务时负责测试后的服务清理。
 
 ## 5. 测试命令
 
+**一键执行**（沿用第 4 节变量）：
+
 ```bash
-python3 scripts/run.py check && python3 scripts/run.py smoke
+docker run --rm --network host -e MODEL -e PORT -v "$PWD/out:/out" "$IMAGE" smoke
 echo "exit=$?"
 ```
 
-`check` 读取输入、计算文件哈希、检查 tokenizer 文件与本地镜像、访问模型列表；不发送推理。它不验证镜像内部 API、卡容量、工具解析器或答案质量。单项运行只检查本项所需资产。
+**单项复测**：把最后的 `smoke` 换成下表命令名。例如只跑 ShareGPT：
 
-| ID | 单项命令 | 实际执行 | 达标条件 |
+```bash
+docker run --rm --network host -e MODEL -e PORT -v "$PWD/out:/out" "$IMAGE" sharegpt
+```
+
+| 用例 | 命令名 | 实际负载 | 通过条件 |
 |---|---|---|---|
-| T01 | `python3 scripts/run.py accuracy` | GSM8K，C1，前 8 题 | 8 条预测均成功，评分在 0–100；不设模型准入分 |
-| T02 | `python3 scripts/run.py performance` | AISBench 流式 C1，8 × 128 | 8/8 成功、共 1024 个输出 token，读到 TTFT、TPOT、吞吐 |
-| T03 | `python3 scripts/run.py sharegpt` | 对话首条，最多 512 token | 非空且自然结束；人工看切题与复读 |
-| T04 | `python3 scripts/run.py rag` | 带上下文问答首条 | 自然结束，去除回答首尾空白后与任一原始答案完全一致 |
-| T05 | `python3 scripts/run.py pg19` | 长文片段首条 | 非空且自然结束，人工复核摘要；用 usage 记录真实长度 |
-| T06 | `python3 scripts/run.py tool` | 请求 lookup，再按实际调用 ID 回灌固定值 | 单次合法调用、参数正确、最终回答包含返回值 |
-| T07 | `python3 scripts/run.py agent` | 先 T06，再 C1 回放两会话，每轮最多 4096 token | 2 个会话走完且 6/6 轮有效；T06 未通过则不回放 |
+| T01 数学精度 | `accuracy` | GSM8K C1，非流式，输出上限 512 | 8 条预测成功且得分有效；不设模型准入分 |
+| T02 解码性能 | `performance` | GSM8K C1，流式强制 128 输出 | 8/8 成功、共 1024 输出，读取 TTFT、TPOT 和吞吐 |
+| T03 自然对话 | `sharegpt` | 1 条，最多 512 输出 | 非空且自然结束，人工复核切题与复读 |
+| T04 带文档问答 | `rag` | 1 条，最多 512 输出 | 自然结束，去掉首尾空白后与任一标答完全一致 |
+| T05 长文 | `pg19` | 1 个连续片段，最多 512 输出 | 非空且自然结束，人工复核摘要；不代表 32K 验收 |
+| T06 工具协议 | `tool` | 调用 lookup，按实际调用 ID 回灌结果 | 调用唯一、参数正确、最终答复包含返回值 |
+| T07 编码会话 | `agent` | 先 T06，再 C1 回放，每轮上限 4096 | 两个会话均走完，6/6 轮有效；T06 未通过则不回放 |
 
-T03–T06 直接请求聊天接口，不计入 AISBench 性能表。T07 使用 AISBench 流式客户端，后续轮带上本轮模型实际回答和下一条录制观察。不要把回放率写成代码修复成功率。
+**换模型**：把下面变量改为实际值。性能、check 和 smoke 需要对应 tokenizer，其他单项不需挂它。调整输出或窗口策略时需单独登记新版本。
+
+```bash
+export MODEL='your-served-model-id'
+export PORT=8000
+export TOKENIZER_DIR=/absolute/path/to/tokenizer
+docker run --rm --network host -e MODEL -e PORT \
+  --mount "type=bind,src=$TOKENIZER_DIR,dst=/tokenizer,readonly" \
+  -v "$PWD/out:/out" "$IMAGE" smoke
+```
 
 ## 6. 判据与复算
 
-每次运行输出独立目录，以终端的 `Results:` 为准。先看 `summary.json` 的逐项状态，再看 `meta.json` 的模型、输入哈希和客户端镜像 ID。AISBench 原始表在 `accuracy/*/results/`、`performance/*/performances/`；业务响应在对应 JSON，Agent 在 `gate/turns.jsonl` 及 `gate/summary.json`。产物可能含原文，限制访问。
+**v1 实测示例（单卡 910B4，默认模型）**：同一条 `smoke` 跑完 7 项，返回 3，意味着流程完成但有待复核项。以下仅供检查交付链路，不是性能或精度验收阈值。
 
-- **0**：所有选中项达到冒烟判据，不意味着精度、并发容量或正式验收通过。
-- **1**：预检或执行错误，停止后续派发。**2**：命令行参数错误。检查终端和对应日志。
-- **3**：存在 REVIEW，例如自然回答触顶、原标答不符、Agent 提前结束。工具未通过时 Agent 标 SKIP。保留失败样本，不重复抽题凑数。
-- 复算：准确率 = 答对数 / 题数；输出吞吐 = 总生成 token / 全窗秒数；回放覆盖率 = 有效轮数 / 计划轮数。例：8 题答对 4 题为 50%；1024 / 44.039 ≈ 23.25 token/s；5/6 轮有效不能写作 2 个完整会话。
-- 正式扩档先冻结模型、模板、思考模式、预算、客户端、缓存状态和数据版本。每个长文长度先测 C1，真实数据自然结束，校验模板后输入加输出不超过窗口。32K 窗口放不下 32768 输入再加 1024 输出。
-- 按矩阵逐档扩展。吞吐增长不足 10%、TPOT P95 超过 100 ms、TTFT P95 超同形状 C1 的 10 倍、错误率超 1%、持续排队或抢占、资源不足，任一触发即停。P90/P95/P99 至少 64/128/662 独立样本；冒烟不能判定可靠尾延迟。模型不支持记 not_applicable，缺资源或未执行记 not_run。
+| 用例 | 状态 | 实际观察 |
+|---|---|---|
+| T01 | PASS | 8 次请求成功，4/8 答对，准确率 50% |
+| T02 | PASS | 8/8，平均 TTFT 96.8 ms、TPOT 38.3 ms，全窗输出 25.77 token/s |
+| T03 / T05 | REVIEW | 输入分别为 2579 / 16383 token，都触及 512 输出上限 |
+| T04 | REVIEW | 自然结束，但没有命中原始标答 |
+| T06 | PASS | 工具调用与反馈成功 |
+| T07 | REVIEW | 1 个会话走完，1 个自然提前结束，5/6 轮有效 |
+
+- **0 / PASS**：选中项达到冒烟判据。**1 / ERROR**：预检或执行错误，停止后续派发。**2**：命令参数错误。**3 / REVIEW**：有截断、答案不符或未走完会话等需要复核的结果；工具未通过时 Agent 记 SKIP。
+- `out/<运行编号>/` 内的 `summary.json` 是逐项结果，`meta.json` 记录模型及输入指纹。查看 `accuracy.log`、`performance.log`、`agent.log`、业务响应 JSON、`gate/turns.jsonl` 定位异常。不要公开含原文的结果目录。
+- 准确率 = 答对题数 / 总题数。全窗输出吞吐 = 生成 token / 全窗秒数。会话覆盖率和轮次覆盖率分开算，5/6 轮有效不能写成两会话全部通过。T03–T06 不计入 AISBench 性能表。
+- 扩展至标准矩阵前，冻结配方、样本 ID、预算和缓存状态。长文逐长度先过 C1，真实样本自然结束。P90/P95/P99 至少 64/128/662 独立样本，小样本只能报告观察值。
+- 正式扩档停止线：吞吐增长不足 10%、TPOT P95 超过 100 ms、TTFT P95 超过同形状 C1 的 10 倍、错误率超 1%、持续排队或抢占、资源不足，任一触发即停。未执行记 not_run，不支持记 not_applicable。
 
 ## 7. 已知坑
 
 | 表现 | 处理 |
 |---|---|
-| 缺文件或模型 ID 不匹配 | 核对第 3 节目录、`curl -fsS "http://127.0.0.1:$PORT/v1/models"` 和 MODEL |
-| AISBench 导入错误或找不到结果文件 | 核对镜像版本、工作目录、入口和输出布局；查看 accuracy.log、performance.log 或 agent.log |
-| 工具 HTTP 400、无 tool_calls | 确认该模型支持工具、聊天模板和解析器匹配，先单独跑 T06 |
-| 长度超限、截断或提前结束 | 核对实际窗口和 usage；变更预算作为新实验，保留旧结果，不静默裁样补数 |
-| RAG 不匹配 | 人工复核标答及额外解释；严格匹配不等同语义评分，也不测向量库召回 |
-| 容器输出属主不同 | 使用有 Docker 权限的专用测试账号，检查输出目录读写权限；不要全局放开权限 |
-
-结束后仅停止本次自己启动的服务，核对调度资源与实际卡进程。验证范围：参考 B4 实验已执行分阶段流程；本目录通用入口使用历史结果做离线回放核对，未在所有模型或镜像版本上重新压测。
+| 容器找不到或架构错误 | 先核对镜像标签及 arm64 架构，再执行离线 verify |
+| check 失败 | 确认模型 ID、端口、host 网络和本地转发；check 不验证生成质量 |
+| 工具 HTTP 400 或空调用 | 先单跑 tool，检查模型聊天模板、工具支持和解析器 |
+| 长文截断 | 计算模板后实际输入与输出预算之和；32768 窗口放不下 32768 输入再加 1024 输出 |
+| 没有结果文件 | 确认挂载 /out 且目录可写；不挂载时 --rm 会连同容器删除结果 |
+| RAG 不匹配 | 复核标答及额外解释；严格匹配不等同语义评分，回放不等同真实任务成功率 |

@@ -20,7 +20,7 @@ vllm serve "$MODEL_DIR" --served-model-name Qwen2.5-0.5B-Instruct \
 
 ## 使用其他模型或端口
 
-使用专用测试实例，测试期间只接收本次测试流量。服务需支持流式回答和工具调用，按模型模板选择工具解析器。默认配置使用 32768 token 上下文窗口。
+使用专用测试实例，测试期间只接收本次测试流量。服务需支持流式回答、工具调用和 `structured_outputs.regex` 结构化输出，按模型模板选择工具解析器。默认配置使用 32768 token 上下文窗口。
 
 测试容器通过本机回环地址访问服务，同一端口需提供 `/v1/models`、`/v1/chat/completions` 和 `/metrics`。精度和性能测试会读取带 `finished_reason` 标签的 `vllm:request_success_total` 计数器。远端服务请使用已授权的本地转发，保留生产服务的访问控制。
 
@@ -34,10 +34,10 @@ export TOKENIZER_DIR=/absolute/path/to/tokenizer
 mkdir -p "$PWD/out" &&
 docker run --rm --network host -e MODEL -e PORT \
   --mount "type=bind,src=$TOKENIZER_DIR,dst=/tokenizer,readonly" \
-  910b4-aisbench:20261214-v3 check &&
+  910b4-aisbench:20261214-v4 check &&
 docker run --rm --network host -e MODEL -e PORT \
   --mount "type=bind,src=$TOKENIZER_DIR,dst=/tokenizer,readonly" \
-  -v "$PWD/out:/out" 910b4-aisbench:20261214-v3 smoke
+  -v "$PWD/out:/out" 910b4-aisbench:20261214-v4 smoke
 echo "退出码=$?"
 ```
 

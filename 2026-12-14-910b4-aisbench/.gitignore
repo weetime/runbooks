@@ -1,0 +1,7 @@
+out/
+.env
+__pycache__/
+*.tar*
+*.jsonl
+datasets/
+images/

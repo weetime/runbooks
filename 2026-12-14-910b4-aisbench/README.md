@@ -93,7 +93,7 @@ out: "./out"
 | S12 | 工具选择 | BFCL V3 子集 | 单工具·多候选·并行 | 1 | 每类 16 |
 | S13 | 泊松到达 | ShareGPT | 默认 0.5·1·2 请求每秒 | 配置上限 | 128 |
 | S14 | 前缀复用 | 共享文档 | 首发与后续 | 1 | 首发 1 + 后续 127 |
-| S15 | 混合请求 | ShareGPT + PG-19 | 每 8 条对话插入 1 条长文 | 不超过 8 | 128 + 16 |
+| S15 | 混合请求 | ShareGPT + PG-19 | 每 8 条简答插入 1 条长文 | 不超过 8 | 128 + 16 |
 | S16 | 数学精度 | GSM8K test | 零样本 | 1 | 128 |
 | S17 | 中文知识 | C-Eval 验证集 | 15 个学科混合 | 1 | 128 |
 | S18 | 推测解码 | Synthetic | 8K/512 | 1 | 128 |
@@ -114,7 +114,14 @@ out: "./out"
 
 ## 获取镜像
 
-本机已有 `ascend-aisbench:20261216-v5` 时跳过本节。离线环境将压缩包和校验文件放在同一目录执行。
+本机已有 `ascend-aisbench:20261216-v5` 时跳过本节。已登录 SWR 的机器可执行以下命令。
+
+```bash
+docker pull swr.cn-north-4.myhuaweicloud.com/runner/ascend-aisbench:20261216-v5 &&
+docker tag swr.cn-north-4.myhuaweicloud.com/runner/ascend-aisbench:20261216-v5 ascend-aisbench:20261216-v5
+```
+
+离线环境将压缩包和校验文件放在同一目录执行。
 
 ```bash
 sha256sum -c ascend-aisbench-20261216-v5.tar.gz.sha256 &&

@@ -7,6 +7,7 @@
 
 | 目录 | 配套文章 |
 |---|---|
+| [2026-12-16-aiperf](./2026-12-16-aiperf) | AIPerf 0.15.0 双架构离线镜像 · [24 项测试矩阵](./2026-12-16-aiperf/matrix.csv) · [配置示例](./2026-12-16-aiperf/config.example.yaml) |
 | [2026-12-14-910b4-aisbench](./2026-12-14-910b4-aisbench) | 昇腾 AISBench · [Bash 编排脚本](./2026-12-14-910b4-aisbench/bench.sh) · [结果目录](./2026-12-14-910b4-aisbench/README.md#结果保存位置) · 6 项快速测试 + 18 项增强测试 · [测试矩阵](./2026-12-14-910b4-aisbench/matrix.csv) |
 | [2026-08-12-deepseek-topology-tpot](./2026-08-12-deepseek-topology-tpot) | 按 SLO 档位选部署拓扑:DeepSeek-V4-Flash 在 16 张 910B4 上的六格实测 |
 | [2026-08-10-qwen3-omni-realtime-capacity](./2026-08-10-qwen3-omni-realtime-capacity) | 实测 Qwen3-Omni-30B 带语音输出:A100 与昇腾 910B3/910B4 三方对比 |

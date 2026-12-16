@@ -4,28 +4,131 @@ set +x
 set -euo pipefail
 umask 077
 image=swr.cn-north-4.myhuaweicloud.com/runner/ascend-aisbench:20261214-v4
-out=out
+out=
+config=
+interactive=no
+check=no
+explicit_image=no
 stdin_key=no
 fail() { echo "$*" >&2; exit 1; }
+action=run
+case ${1:-} in
+  init|run) action=$1; shift ;;
+esac
 while (($#)); do
   case $1 in
-    --image) image=${2:?缺少镜像名}; shift 2 ;;
+    --config) config=${2:?缺少配置路径}; shift 2 ;;
+    --interactive) interactive=yes; shift ;;
+    --check) check=yes; shift ;;
+    --image) explicit_image=yes; image=${2:?缺少镜像名}; shift 2 ;;
     --out) out=${2:?缺少输出目录}; shift 2 ;;
     --key-stdin) stdin_key=yes; shift ;;
-    -h|--help) echo 'bash bench.sh [--image 镜像名] [--out 结果目录] [--key-stdin]'; exit ;;
+    -h|--help) echo 'bash bench.sh init [--config 文件]'; echo 'bash bench.sh run [--config 文件 | --interactive] [--check] [--image 镜像名] [--out 结果目录] [--key-stdin]'; exit ;;
     *) fail "未知选项 $1" ;;
   esac
 done
+if [[ $interactive == yes ]]; then
+  [[ $action == run && ! $config ]] || fail '--interactive 仅用于无配置的 run'
+else
+  config=${config:-./config.yaml}
+  if [[ ! -e $config && ! -L $config ]]; then
+    (set -C; cat > "$config" <<'TEMPLATE'
+# 按服务实际值修改。cases 可用 all 或编号列表，如 [3, 5, 7]。
+cases: all
+base_url: "http://127.0.0.1:8000/v1"
+model: "Qwen2.5-0.5B-Instruct"
+# 性能测试需要测试机上含 tokenizer.json 的目录，其他模型请换成对应路径。
+tokenizer_dir: "/data/share/models/ModelScope/Qwen2.5-0.5B-Instruct"
+repeat: 1
+out: "./out"
+# 无鉴权保持空字符串。有鉴权建议填单行密钥文件的绝对路径。
+api_key_file: ""
+api_key: ""
+TEMPLATE
+    )
+    echo "已生成 ${config}。请核对服务地址、模型、分词器路径和鉴权，再执行 run。"
+    exit 0
+  elif [[ $action == init ]]; then
+    echo "保留已有配置 ${config}，未覆盖。"
+    exit 0
+  fi
+fi
 command -v docker >/dev/null || fail '需要 Docker'
+docker info >/dev/null 2>&1 || fail '无法连接 Docker，请检查服务和权限'
 [[ $image != -* ]] || fail '镜像名无效'
+if [[ $explicit_image == no ]] && docker image inspect ascend-aisbench:20261214-v4 >/dev/null 2>&1; then
+  image=ascend-aisbench:20261214-v4
+fi
+unset bench_key parsed cfg
+if [[ $config ]]; then
+  [[ -f $config && -r $config ]] || fail '无法读取配置文件'
+  [[ $stdin_key == no ]] || fail '配置模式请使用 api_key_file 或 api_key'
+  echo "使用配置 $config"
+  # Parse with the image's PyYAML. Never source YAML or echo its contents.
+  parser=$(cat <<'YAML_READER'
+import sys
+import yaml
+
+class Unique(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        result = super().construct_mapping(node, deep)
+        if len(result) != len(node.value):
+            sys.exit("配置字段重复")
+        return result
+
+try:
+    data = yaml.load(sys.stdin, Loader=Unique)
+except Exception:
+    sys.exit("YAML 格式错误，请检查缩进、引号和字段类型")
+allowed = {"cases", "base_url", "model", "tokenizer_dir", "repeat", "out", "api_key_file", "api_key"}
+if not isinstance(data, dict) or set(data) - allowed:
+    sys.exit("配置需要是单层映射，仅支持 " + ", ".join(sorted(allowed)))
+
+def field(name, default=None):
+    value = data.get(name, default)
+    if not isinstance(value, str) or not value.isprintable() or value != value.strip() or (not value and default != ""):
+        sys.exit("请检查配置字段 " + name)
+    return value
+
+choices = data.get("cases", "all")
+if isinstance(choices, list) and choices and all(type(x) == int and 1 <= x <= 7 for x in choices):
+    choices = ",".join(map(str, choices))
+elif choices != "all":
+    sys.exit("cases 请填 all 或编号列表，例如 [3, 5, 7]")
+repeat = data.get("repeat", 1)
+if type(repeat) != int or not 1 <= repeat <= 100:
+    sys.exit("repeat 应为 1 到 100 的整数")
+print(choices, field("base_url"), field("model"), field("tokenizer_dir", ""),
+      repeat, field("out", "./out"), field("api_key_file", ""), field("api_key", ""), "END", sep="\n")
+YAML_READER
+)
+  parsed=$(docker run --rm -i --network none --entrypoint python3 "$image" -c "$parser" < "$config") || fail '读取配置失败'
+  mapfile -t cfg <<<"$parsed"
+  unset parsed
+  [[ ${#cfg[@]} == 9 && ${cfg[8]} == END ]] || fail '配置格式不正确'
+  out=${out:-${cfg[5]}}
+  bench_key=${cfg[7]}
+  if [[ ${cfg[6]} ]]; then
+    [[ ! $bench_key ]] || fail 'api_key 和 api_key_file 只能选一个'
+    [[ -f ${cfg[6]} && -r ${cfg[6]} ]] || fail '无法读取 api_key_file'
+    bench_key=$(<"${cfg[6]}")
+    [[ $bench_key && $bench_key != *$'\n'* ]] || fail '密钥文件应为单行且非空'
+  fi
+  unset 'cfg[7]'
+fi
+out=${out:-out}
 ask() {
+  if [[ $config ]]; then
+    answer=${cfg[$3]}
+    return
+  fi
   printf '%s [%s] ' "$1" "$2"
   IFS= read -r answer || fail '输入中断'
   answer=${answer:-$2}
 }
 names=(accuracy performance sharegpt rag pg19 tool agent)
-echo '1 数学精度   2 生成性能   3 ShareGPT   4 RAG   5 PG-19   6 工具调用   7 Agent'
-ask '选择编号，多个用逗号分隔' all
+[[ $config ]] || echo '1 数学精度   2 生成性能   3 ShareGPT   4 RAG   5 PG-19   6 工具调用   7 Agent'
+ask '选择编号，多个用逗号分隔' all 0
 raw=${answer//，/ }
 raw=${raw//,/ }
 [[ $raw != all ]] || raw='1 2 3 4 5 6 7'
@@ -42,43 +145,43 @@ for i in {1..7}; do
   if [[ ${flags[i]:-} ]]; then selected+=("${names[i-1]}"); fi
 done
 cases=$(IFS=,; echo "${selected[*]}")
-ask '服务地址，可带 /v1' http://127.0.0.1:8000
+ask '服务地址，可带 /v1' http://127.0.0.1:8000 1
 url=$answer
 [[ $url =~ ^https?://[^/?#@[:space:]]+(/[^?#@[:space:]]*)?$ ]] || fail '请填写不含凭据和查询参数的 HTTP(S) 地址'
 default=Qwen2.5-0.5B-Instruct
-ask '模型 ID' "$default"
+ask '模型 ID' "$default" 2
 model=$answer
 mounts=()
 if [[ ${flags[2]:-} ]]; then
-  builtin=''
-  if [[ $model == "$default" ]]; then builtin=内置; fi
-  ask '本机模型或分词器目录' "$builtin"
-  if [[ $answer && $answer != 内置 ]]; then
-    tokenizer=$(cd -- "$answer" && pwd -P)
-    [[ -f $tokenizer/tokenizer.json && $tokenizer != *,* ]] || fail '目录需包含 tokenizer.json，路径不能含逗号'
-    mounts+=(--mount "type=bind,src=$tokenizer,dst=/tokenizer,readonly")
-    echo "只读挂载 $tokenizer → /tokenizer"
-  elif [[ $model != "$default" ]]; then
-    fail '需要对应分词器目录'
-  fi
+  ask '测试机上含 tokenizer.json 的模型或分词器目录' '' 3
+  [[ -n $answer && -f $answer/tokenizer.json ]] || fail '性能测试需要填写本机含 tokenizer.json 的目录，请检查 tokenizer_dir'
+  tokenizer=$(cd -- "$answer" && pwd -P)
+  [[ $tokenizer != *,* ]] || fail '分词器路径不能含逗号'
+  mounts+=(--mount "type=bind,src=$tokenizer,dst=/tokenizer,readonly")
+  echo "只读挂载 $tokenizer → /tokenizer"
 fi
-ask '轮数' 1
+ask '轮数' 1 4
 repeat=$answer
 [[ $repeat =~ ^([1-9][0-9]?|100)$ ]] || fail '轮数需为 1–100'
 echo "执行顺序 $cases 共 $repeat 轮，目标 $url 模型 $model"
-ask '确认执行？输入 y 开始' n
-case $answer in y|Y|yes) ;; *) echo 已取消; exit 2 ;; esac
-[[ -t 0 || $stdin_key == yes ]] || fail '请使用交互终端或 --key-stdin'
-unset bench_key
-printf 'API Key（隐藏输入，无鉴权直接回车） '
-IFS= read -rs bench_key || fail '未收到密钥行'
-echo
+if [[ ! $config ]]; then
+  ask '确认执行？输入 y 开始' n
+  case $answer in y|Y|yes) ;; *) echo 已取消; exit 2 ;; esac
+  [[ -t 0 || $stdin_key == yes ]] || fail '请使用交互终端或 --key-stdin'
+  unset bench_key
+  printf 'API Key（隐藏输入，无鉴权直接回车） '
+  IFS= read -rs bench_key || fail '未收到密钥行'
+  echo
+fi
 mkdir -p -- "$out"
 out=$(cd -- "$out" && pwd -P)
 [[ $out != *,* ]] || fail '输出路径不能含逗号'
-dest=$(mktemp -d "$out/$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
+prefix=
+if [[ $check == yes ]]; then prefix=check-; fi
+dest=$(mktemp -d "$out/${prefix}$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 echo "结果目录 $dest"
-docker run --rm --network none "$image" verify >"$dest/verify.log"
+echo "检查镜像、AISBench 和数据集 $image"
+docker run --rm --network none "$image" verify >"$dest/verify.log" || fail "镜像校验失败，查看 $dest/verify.log"
 tmp=$(mktemp -d /tmp/aisbench-XXXXXXXX)
 cleanup() {
   for file in "$tmp/runner.cid" "$tmp/relay.cid"; do
@@ -154,7 +257,10 @@ class Relay(http.server.BaseHTTPRequestHandler):
                     break
                 self.wfile.write(part)
         except (http.client.HTTPException, OSError, ValueError) as error:
-            print("转发失败", type(error).__name__, self.path, file=sys.stderr)
+            if isinstance(error, ConnectionRefusedError):
+                print("无法连接", url.geturl(), "请先启动推理服务，或修改服务地址和端口。测试镜像不会启动模型。", file=sys.stderr)
+            else:
+                print("转发失败", type(error).__name__, self.path, file=sys.stderr)
             if not started:
                 self.send_error(502)
         finally:
@@ -203,7 +309,10 @@ def inside():
         run.require(any(entry["id"] == model for entry in models["data"]), "模型 ID 不匹配")
         if {"accuracy", "performance"}.intersection(selected):
             metadata["finish_before"] = run.finish_counts(port, model)
-        print("预检通过", flush=True)
+        if sys.argv[7] == "yes":
+            print("预检通过，未发送推理请求", flush=True)
+            return 0
+        print("预检通过，开始测试", flush=True)
         codes = []
         for index in range(1, repeat + 1):
             folder = output if repeat == 1 else output / ("round-%03d" % index)
@@ -250,7 +359,7 @@ status=0
 docker run --rm --network none --cidfile "$tmp/runner.cid" \
   --mount "type=bind,src=$tmp/shared,dst=/relay,readonly" \
   --mount "type=bind,src=$dest,dst=/out" "${mounts[@]}" \
-  --entrypoint python3 "$image" -u /relay/helper.py run "$cases" "$model" "$repeat" "$url" "$image" \
+  --entrypoint python3 "$image" -u /relay/helper.py run "$cases" "$model" "$repeat" "$url" "$image" "$check" \
   2>&1 | tee "$dest/console.log" || status=$?
 echo "退出码 $status 结果目录 $dest"
 exit "$status"

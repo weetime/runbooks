@@ -2,37 +2,63 @@
 
 用 [bench.sh](bench.sh) 串行运行 7 项基础测试，支持多选和重复运行。AISBench 与数据集已包含在同一个 ARM64 镜像中。宿主机无需安装 Python。
 
-## 交互式编排
+## 快速开始
 
-在 Linux ARM64 测试机上打开 Bash，确认能运行 Docker、当前目录可写、模型服务可访问。首次使用请先[获取镜像](#获取镜像)并确认[服务配置](setup.md)。
-
-**下载脚本**。已在本指南目录中或已离线复制 `bench.sh` 时跳过此步。
+在 Linux ARM64 测试机上准备 Bash、Docker、[v4 镜像](#获取镜像)和[已启动的模型服务](setup.md)。选择可写目录，放入 [bench.sh](bench.sh)。离线时只需复制这个脚本，联网时可用以下命令下载。
 
 ```bash
 curl -fsSLo bench.sh https://raw.githubusercontent.com/weetime/runbooks/main/2026-12-14-910b4-aisbench/bench.sh
 ```
 
-**启动菜单**。下面的命令使用本地镜像，将结果保存到当前目录的 `out/` 下。
+**第一步，生成配置。**
 
 ```bash
-bash bench.sh --image ascend-aisbench:20261214-v4 --out ./out
+bash bench.sh init
 ```
 
-已登录 SWR 且有拉取权限时，可直接运行 `bash bench.sh`。脚本默认使用完整的 SWR 镜像名。
+打开当前目录的 `config.yaml`，核对服务地址、模型 ID、鉴权和分词器路径。已有配置会保留。首次直接执行 `run` 也会生成配置并退出，确认参数后再运行即可。
 
-| 依次填写 | 示例和说明 |
+**第二步，执行测试。**
+
+```bash
+bash bench.sh run
+```
+
+脚本会读取当前目录的 `config.yaml`，自动预检，通过后按顺序执行全套或所选用例，全程无需按键。每次启动都会打印[结果目录](#结果保存位置)。换模型或选场景时，修改配置再运行同一条命令。
+
+## 配置说明
+
+[查看完整示例](config.example.yaml)。以下示例使用可从测试机访问的本地服务。只运行可信目录中的配置，相对路径以执行命令时所在目录为准。
+
+```yaml
+# 按服务实际值修改。cases 可用 all 或编号列表，如 [3, 5, 7]。
+cases: all
+base_url: "http://127.0.0.1:8000/v1"
+model: "Qwen2.5-0.5B-Instruct"
+# 性能测试需要测试机上含 tokenizer.json 的目录，其他模型请换成对应路径。
+tokenizer_dir: "/data/share/models/ModelScope/Qwen2.5-0.5B-Instruct"
+repeat: 1
+out: "./out"
+# 无鉴权保持空字符串。有鉴权建议填单行密钥文件的绝对路径。
+api_key_file: ""
+api_key: ""
+```
+
+| 要修改的内容 | 填写方法 |
 |---|---|
-| 场景 | 回车选全部，或输入 `3,5,7`。见[编号和通过条件](#测试用例) |
-| 服务地址 | 例如 `http://127.0.0.1:8000/v1`，末尾的 `/v1` 可省。远端建议使用 HTTPS。地址中不要填写密钥 |
-| 模型 ID | 填 `/v1/models` 返回的 `id`，默认 `Qwen2.5-0.5B-Instruct` |
-| 分词器 | 选了 2 才询问。默认模型可回车用内置分词器，其他模型填写本机目录，如 `/data/models/Qwen3-4B` |
-| 轮数 | 默认 1，可填 1 到 100 |
-| 确认 | 核对顺序、模型、地址和挂载路径后输入 `y`，直接回车取消 |
-| API Key | 隐藏输入，无鉴权直接回车。由转发容器添加 Bearer 认证，密钥无需写入命令或配置文件 |
+| 测试场景 | `cases: all` 跑全部。改成 `cases: [3, 5, 7]` 会依次运行 ShareGPT、PG-19、工具调用和 Agent。脚本会去重并自动补齐 Agent 的工具检查。[查看编号和通过条件](#测试用例) |
+| 模型服务 | `base_url` 可带或省略末尾的 `/v1`。`127.0.0.1` 指测试机本身，远端服务请填实际地址并优先使用 HTTPS。`model` 必须与 `/v1/models` 返回的 ID 一致 |
+| 分词器 | 选性能测试（2 或 all）必须填 `tokenizer_dir`。填写**测试机上**包含匹配的 `tokenizer.json`、词表和模板的目录。即使模型服务在远端，也要在测试机准备该目录。脚本只读挂载到 `/tokenizer`，不会复制权重 |
+| 鉴权 | 无鉴权时两项都留空。需要 Bearer 认证时，推荐把 `api_key_file` 设为权限受限的单行密钥文件路径。也可在本机私有配置中填写 `api_key`，两项只填一种。不要把密钥提交到仓库 |
+| 轮数和输出 | `repeat` 为 1 至 100 的整数。`out` 为结果根目录，默认 `./out` |
 
-例如选 `3,5,7` 会按 ShareGPT → PG-19 → 工具调用 → Agent 执行。工具调用是 Agent 的前置检查，每轮只执行一次，未通过时跳过 Agent。
+**预检范围**包括 Docker、配置字段、输出目录、镜像文件、AISBench、所选数据集、服务连接、鉴权与模型 ID。性能测试会读取挂载的分词器，精度和性能测试还会检查同一服务前缀下的 `/metrics` 计数器。请使用专用实例，避免其他流量影响计数。工具调用和输出质量由实际用例判定。
 
-**分词器路径**可以是本地模型目录或单独的分词器目录，需包含匹配的 `tokenizer.json` 及相关词表和模板。脚本将整个目录只读挂载到容器的 `/tokenizer`，不会复制权重。远端推理时也填写测试主机上的路径。精度和性能测试还需要服务提供同一地址前缀下的 `/metrics`，测试期间请使用独占实例。交互模式的性能指标包含本机请求转发开销。
+只想预检时用 `bash bench.sh run --check`，日志写入 `check-` 开头的目录，不发送推理请求。若提示连接被拒绝，先确认模型服务正在运行，核对 `base_url` 的主机和端口。脚本优先使用本地 `ascend-aisbench:20261214-v4`，缺少时使用 SWR 完整镜像名。
+
+## 交互式编排
+
+临时改用菜单时执行 `bash bench.sh run --interactive`。此模式忽略配置文件，按提示填写参数。输入 `y` 确认后再输入 API Key，无鉴权时直接回车。
 
 ## 结果保存位置
 
@@ -41,7 +67,7 @@ bash bench.sh --image ascend-aisbench:20261214-v4 --out ./out
 如需集中存储，用下面的命令替代上面的启动命令。将 `/data/aisbench/results` 换成有写权限的路径。
 
 ```bash
-bash bench.sh --image ascend-aisbench:20261214-v4 --out /data/aisbench/results
+bash bench.sh run --out /data/aisbench/results
 ```
 
 运行结束后，复制终端打印的「结果目录」完整路径，按提示粘贴即可查看汇总。
@@ -118,7 +144,7 @@ done
 
 还没有模型服务，或要换模型、端口？先看[服务配置](setup.md)。测试镜像只负责发送请求，模型服务需单独启动。
 
-脚本先校验镜像内的文件，再用同一个镜像启动两个临时容器。转发容器使用宿主机网络，通过标准输入接收密钥。测试容器关闭外部网络，通过私有 Unix 套接字发送请求。测试结束后脚本清理临时容器。
+脚本使用同一镜像读取 YAML、校验镜像内的文件，再用同一个镜像启动两个临时容器。转发容器使用宿主机网络，通过标准输入接收密钥。测试容器关闭外部网络，通过私有 Unix 套接字发送请求。测试结束后脚本清理临时容器。
 
 ## 获取镜像
 
@@ -154,7 +180,7 @@ docker load -i ascend-aisbench-20261214-v4.tar.gz
 IMAGE=ascend-aisbench:20261214-v4
 MODEL=Qwen2.5-0.5B-Instruct
 PORT=8000
-TOKENIZER_DIR=""
+TOKENIZER_DIR="/data/share/models/ModelScope/Qwen2.5-0.5B-Instruct"
 
 BENCH_ARGS=(--network host -e "MODEL=$MODEL" -e "PORT=$PORT" -v "$PWD/out:/out")
 if [[ -n "$TOKENIZER_DIR" ]]; then

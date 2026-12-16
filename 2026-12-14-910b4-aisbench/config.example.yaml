@@ -1,0 +1,11 @@
+# 按服务实际值修改。cases 可用 all 或编号列表，如 [3, 5, 7]。
+cases: all
+base_url: "http://127.0.0.1:8000/v1"
+model: "Qwen2.5-0.5B-Instruct"
+# 性能测试需要测试机上含 tokenizer.json 的目录，其他模型请换成对应路径。
+tokenizer_dir: "/data/share/models/ModelScope/Qwen2.5-0.5B-Instruct"
+repeat: 1
+out: "./out"
+# 无鉴权保持空字符串。有鉴权建议填单行密钥文件的绝对路径。
+api_key_file: ""
+api_key: ""

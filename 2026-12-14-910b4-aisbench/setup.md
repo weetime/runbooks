@@ -22,7 +22,7 @@ vllm serve "$MODEL_DIR" --served-model-name Qwen2.5-0.5B-Instruct \
 
 使用专用测试实例，测试期间只接收本次测试流量。服务需支持流式回答、工具调用和 `structured_outputs.regex` 结构化输出，按模型模板选择工具解析器。默认配置使用 32768 token 上下文窗口。
 
-[交互式编排](README.md#交互式编排)支持直接填写 HTTP(S) 地址和 API Key，可跳过下方 Bash 变量配置。
+使用 [bench.sh](README.md#快速开始) 时，在 `config.yaml` 中填写服务地址、模型 ID、分词器目录和鉴权信息，运行 `bash bench.sh run` 即可。下面的 Bash 变量仅供直接使用 Docker 时参考。
 
 直接使用 Docker 命令时，测试容器通过本机回环地址访问服务，同一端口需提供 `/v1/models`、`/v1/chat/completions` 和 `/metrics`。精度和性能测试会读取带 `finished_reason` 标签的 `vllm:request_success_total` 计数器。远端服务请使用已授权的本地转发，保留生产服务的访问控制。
 
@@ -34,7 +34,7 @@ vllm serve "$MODEL_DIR" --served-model-name Qwen2.5-0.5B-Instruct \
 |---|---|
 | `MODEL` | `/v1/models` 返回的模型 ID，须完全一致 |
 | `PORT` | 测试机上的服务端口或本地转发端口 |
-| `TOKENIZER_DIR` | 默认模型留空。换模型时填写对应分词器目录的绝对路径，目录应包含 `tokenizer.json`、词表和模板。测试容器以只读方式挂载该目录 |
+| `TOKENIZER_DIR` | 填写对应分词器目录的绝对路径，目录应包含 `tokenizer.json`、词表和模板。测试容器以只读方式挂载该目录 |
 
 ### 连接 950DT 上的服务
 

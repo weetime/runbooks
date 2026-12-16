@@ -5,3 +5,5 @@ __pycache__/
 *.jsonl
 datasets/
 images/
+
+/config.yaml

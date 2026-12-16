@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-image=swr.cn-north-4.myhuaweicloud.com/runner/ascend-aiperf:0.15.0-r2
+image=swr.cn-north-4.myhuaweicloud.com/runner/ascend-aiperf:0.15.0-r3
 out=
 config=
 interactive=no
@@ -41,6 +41,7 @@ else
     (set -C; cat > "$config" <<'TEMPLATE'
 # quick 运行 Q01–Q06，standard 运行 S01–S18，all 运行全部。
 profile: quick
+chat_mode: brief         # S07/S13 用 brief 简答或 raw 原文回归
 cases: all               # 也可填 [Q03, Q05]，或切换到 standard 后填 [S01, S07]
 samples: 128             # 增强测试每档样本上限
 max_concurrency: 80      # 并发上限，不会新增档位
@@ -67,8 +68,8 @@ fi
 command -v docker >/dev/null || fail '需要 Docker'
 docker info >/dev/null 2>&1 || fail '无法连接 Docker，请检查服务和权限'
 [[ $image != -* ]] || fail '镜像名无效'
-if [[ $explicit_image == no ]] && docker image inspect ascend-aiperf:0.15.0-r2 >/dev/null 2>&1; then
-  image=ascend-aiperf:0.15.0-r2
+if [[ $explicit_image == no ]] && docker image inspect ascend-aiperf:0.15.0-r3 >/dev/null 2>&1; then
+  image=ascend-aiperf:0.15.0-r3
 fi
 unset bench_key parsed cfg
 if [[ $config ]]; then

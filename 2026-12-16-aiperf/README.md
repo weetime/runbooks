@@ -38,6 +38,16 @@ bash bench.sh run
 | `standard` | `all` | 全部 18 项增强测试 |
 | `all` | `all` | 先做 6 项快速测试，再做 18 项增强测试 |
 
+**完整测试**请在专用实例上将下列字段更新到已有配置中，保留模型、地址、鉴权和分词器设置，执行 `bash bench.sh run`。部分场景使用固定样本数，见下表。先确认模型窗口和服务能力，跳过的档位不能计入通过。
+
+```yaml
+profile: all
+cases: all
+samples: 128
+max_concurrency: 80
+chat_mode: brief
+```
+
 **首次试跑增强测试**建议先在专用服务上用以下配置。把服务地址和分词器路径改成实际值。确认结果后再加大样本和并发。
 
 ```yaml
@@ -62,10 +72,24 @@ out: "./out"
 | `samples` | 每个增强档位的样本上限，1 至 128。正式档默认 128。短样本只用于流程检查，实际并发不会超过样本数 |
 | `max_concurrency` | 1 至 80，默认 80。按用例的并发档位限制扫描范围。正式档可能占满模型服务，请使用专用实例 |
 | `max_context` | 0 表示使用模型返回的 `max_model_len`。若服务未返回，请填写部署时的实际窗口。两者都提供时取较小值 |
+| `chat_mode` | S07、S13 默认 `brief`，在原始对话后追加三句简答要求。设为 `raw` 可按原文回归。两种模式分开比较，生成触顶按错误记录 |
 | `rates` | S13 的三档到达速率，默认 `[0.5, 1, 2]` 请求/秒 |
 | `repeat`、`out` | 1 至 100 轮，默认一轮。输出根目录默认 `./out`，也可以传 `--out /data/results` |
 
 只使用可信配置。相对路径以执行命令的目录为准。建议使用 Q、S 编号。AIPerf 和 AISBench 使用各自的脚本、配置和结果目录。不要将旧版脚本与新版镜像混用。
+
+## 镜像内的数据集
+
+| 来源 | 镜像内用于测试的数据 |
+|---|---|
+| GSM8K | 测试集 1,319 道，快速取前 8 道，增强最多 128 道 |
+| ShareGPT、LongBench HotpotQA | 各 128 条固定样本 |
+| PG-19 | 128 条长文输入，用于摘要、拼接、插码和混合请求 |
+| 公开编码轨迹 | 16 个会话，每个回放 3 轮 |
+| BFCL V3、C-Eval | 48 条工具调用样本、15 个学科共 128 道验证题 |
+| Synthetic | 由镜像中的程序按分词器构造指定长度 |
+
+以上为测试所需数据，子集分数仅适用于该子集。无需挂载数据集。分词器目录须与被测模型匹配。
 
 ## 测试用例
 
@@ -87,7 +111,7 @@ Q01、Q02 和除 S11 外的增强档调用原生 `aiperf profile`。Q03–Q06 �
 | S04 | 长输出 | Synthetic | 8K/2048 | 1·8 | 128 |
 | S05 | 大文档容量 | Synthetic | 64K 和 128K /1024 | 1·8 | 128 |
 | S06 | 并发阶梯 | Synthetic | 8K/512 | 1·8·16·32·48·64·80 | 128 |
-| S07 | 真实对话 | ShareGPT | 原文/≤1024 | 1·4·8·16 | 128 |
+| S07 | 真实对话 | ShareGPT | 简答或原文/≤1024 | 1·4·8·16 | 128 |
 | S08 | 知识库问答 | LongBench HotpotQA | 原文/≤1024 | 1·8 | 128 |
 | S09 | 真实长文 | LongBench + PG-19 拼接 | 约 32K·64K·128K /≤1024 | 1·4·8（32K 加 16） | 128 |
 | S10 | 长文定位 | PG-19 插码 | 约 32K·64K·128K·512K·1M | 1 | 每长度 8 位置 |
@@ -120,13 +144,13 @@ Q01、Q02 和除 S11 外的增强档调用原生 `aiperf profile`。Q03–Q06 �
 在已登录 SWR 的测试机上执行。相同标签按主机选择 Linux AMD64 或 ARM64。镜像只需要 CPU，模型服务需要另行部署。
 
 ```bash
-IMAGE=swr.cn-north-4.myhuaweicloud.com/runner/ascend-aiperf:0.15.0-r2
+IMAGE=swr.cn-north-4.myhuaweicloud.com/runner/ascend-aiperf:0.15.0-r3
 docker pull "$IMAGE" &&
-docker tag "$IMAGE" ascend-aiperf:0.15.0-r2 &&
-docker run --rm --network none ascend-aiperf:0.15.0-r2 verify
+docker tag "$IMAGE" ascend-aiperf:0.15.0-r3 &&
+docker run --rm --network none ascend-aiperf:0.15.0-r3 verify
 ```
 
-双架构索引的 SHA-256 为 `d63f0d627d4a1cd49a89eb07c1568a331bd75866616c2ecae3d3f0909a1ecc68`。
+双架构索引的 SHA-256 为 `d08abc219afbc977c1da57fcb6a41572e15ccacd350e1e0f24b6285b50a5f1dd`。
 
 离线环境请将对应架构的压缩包和同名 `.sha256` 文件放在一起。每台主机只导入一个架构。
 
@@ -136,10 +160,10 @@ case "$(uname -m)" in
   aarch64|arm64) ARCH=arm64 ;;
   *) ARCH=unsupported ;;
 esac
-FILE=ascend-aiperf-0.15.0-r2-linux-$ARCH.tar.gz
+FILE=ascend-aiperf-0.15.0-r3-linux-$ARCH.tar.gz
 sha256sum -c "$FILE.sha256" &&
 docker load -i "$FILE" &&
-docker run --rm --network none ascend-aiperf:0.15.0-r2 verify
+docker run --rm --network none ascend-aiperf:0.15.0-r3 verify
 ```
 
 临时转发容器使用宿主机网络和标准输入接收密钥，压测容器使用隔离网络。请在同一台 Linux 主机上执行脚本和 Docker 守护进程。数据和评分器随镜像交付，测试不需要在线下载数据集。

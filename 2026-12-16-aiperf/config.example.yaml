@@ -1,5 +1,6 @@
 # quick 运行 Q01–Q06，standard 运行 S01–S18，all 运行全部。
 profile: quick
+chat_mode: brief         # S07/S13 用 brief 简答或 raw 原文回归
 cases: all               # 也可填 [Q03, Q05]，或切换到 standard 后填 [S01, S07]
 samples: 128             # 增强测试每档样本上限
 max_concurrency: 80      # 并发上限，不会新增档位

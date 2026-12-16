@@ -22,7 +22,9 @@ vllm serve "$MODEL_DIR" --served-model-name Qwen2.5-0.5B-Instruct \
 
 使用专用测试实例，测试期间只接收本次测试流量。服务需支持流式回答、工具调用和 `structured_outputs.regex` 结构化输出，按模型模板选择工具解析器。默认配置使用 32768 token 上下文窗口。
 
-测试容器通过本机回环地址访问服务，同一端口需提供 `/v1/models`、`/v1/chat/completions` 和 `/metrics`。精度和性能测试会读取带 `finished_reason` 标签的 `vllm:request_success_total` 计数器。远端服务请使用已授权的本地转发，保留生产服务的访问控制。
+[交互式编排](README.md#交互式编排)支持直接填写 HTTP(S) 地址和 API Key，可跳过下方 Bash 变量配置。
+
+直接使用 Docker 命令时，测试容器通过本机回环地址访问服务，同一端口需提供 `/v1/models`、`/v1/chat/completions` 和 `/metrics`。精度和性能测试会读取带 `finished_reason` 标签的 `vllm:request_success_total` 计数器。远端服务请使用已授权的本地转发，保留生产服务的访问控制。
 
 ### 在同一个地方配置测试参数
 

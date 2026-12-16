@@ -1,8 +1,6 @@
 # 昇腾模型服务测试指南
 
-用一个 Docker 镜像完成 7 项基础测试。镜像包含 AISBench 和测试数据，无需克隆仓库、下载脚本或安装 Python。
-
-**已有 `ascend-aisbench:20261214-v4` 和模型服务？** 直接跳到[运行测试](#运行测试)。默认模型单卡跑完一轮约 **5 分钟**，不含下载镜像和启动服务。其他模型的耗时会变化。
+一个 ARM64 镜像包含 AISBench、数据集和 7 项测试。已有模型服务时，推荐用[交互式编排](#交互式编排)选择场景、填写服务地址和 API Key，一次执行多项测试。也可以[直接用 Docker 跑全套](#运行测试)，无需安装 Python 或下载脚本。
 
 ## 测试环境
 
@@ -40,6 +38,42 @@ docker tag swr.cn-north-4.myhuaweicloud.com/runner/ascend-aisbench:20261214-v4 a
 sha256sum -c ascend-aisbench-20261214-v4.tar.gz.sha256 &&
 docker load -i ascend-aisbench-20261214-v4.tar.gz
 ```
+
+## 交互式编排
+
+在 Linux ARM64 主机上准备 Bash、Docker 和[上面的 v4 镜像](#获取镜像)。**宿主机无需安装 Python、pip 或 AISBench**。
+
+在可写目录下载一次 [bench.sh](bench.sh)。离线环境把这个文件复制到测试机即可，已有文件时跳过下载。
+
+```bash
+curl -fsSLo bench.sh https://raw.githubusercontent.com/weetime/runbooks/main/2026-12-14-910b4-aisbench/bench.sh
+```
+
+用本地镜像启动菜单。
+
+```bash
+bash bench.sh --image ascend-aisbench:20261214-v4
+```
+
+已登录 SWR 的联网主机也可以直接运行 `bash bench.sh`，Docker 会按需拉取完整仓库名的 v4 镜像。
+
+| 依次填写 | 示例和说明 |
+|---|---|
+| 场景 | 回车选全部，或输入 `3,5,7`。编号依次为 1 数学精度、2 生成性能、3 ShareGPT、4 RAG、5 PG-19、6 工具调用、7 Agent。详见[通过条件](#测试用例) |
+| 服务地址 | 例如 `http://127.0.0.1:8000/v1`，末尾的 `/v1` 可省。远端建议使用 HTTPS。地址中不要填写密钥 |
+| 模型 ID | 填 `/v1/models` 返回的 `id`，默认 `Qwen2.5-0.5B-Instruct` |
+| 分词器 | 选了 2 才询问。默认模型可回车用内置分词器，其他模型填写本机目录，如 `/data/models/Qwen3-4B` |
+| 轮数 | 默认 1，可填 1 到 100 |
+| 确认 | 核对顺序、模型、地址和挂载路径后输入 `y`，直接回车取消 |
+| API Key | 隐藏输入，无鉴权直接回车。由转发容器添加 Bearer 认证，密钥无需写入命令或配置文件 |
+
+例如选 `3,5,7` 会按 ShareGPT → PG-19 → 工具调用 → Agent 执行。工具调用是 Agent 的前置检查，每轮只执行一次，未通过时跳过 Agent。
+
+脚本先校验镜像内的文件，再用同一个镜像启动两个临时容器。转发容器使用宿主机网络，通过标准输入接收密钥。测试容器关闭外部网络，通过私有 Unix 套接字发送请求。测试结束后脚本清理临时容器。
+
+**分词器路径**可以是本地模型目录或单独的分词器目录，需包含匹配的 `tokenizer.json` 及相关词表和模板。脚本将整个目录只读挂载到容器的 `/tokenizer`，不会复制权重。远端推理时也填写测试主机上的路径。精度和性能测试还需要服务提供同一地址前缀下的 `/metrics`，测试期间请使用独占实例。交互模式的性能指标包含本机请求转发开销。
+
+**查看结果**可在命令末尾加 `--out /data/results` 指定输出根目录，默认是 `./out`。每次自动新建目录，终端会打印实际路径。查看 `plan.json` 确认选择，查看 `verify.log` 和 `console.log` 核对执行过程。单轮看 `summary.json`，多轮看 `round-001/summary.json` 等。`rounds.json` 记录各轮退出码。仅当退出码为 0 且所选项全部 PASS 才算通过。3 表示需要复核，运行出错会停止后续轮次。[查看指标说明](#查看结果和指标)
 
 ## 运行测试
 

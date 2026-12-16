@@ -10,7 +10,13 @@ interactive=no
 check=no
 explicit_image=no
 stdin_key=no
-fail() { echo "$*" >&2; exit 1; }
+SECONDS=0
+log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
+stamp() {
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do log "$line"; done
+}
+fail() { log "$*" >&2; exit 1; }
 action=run
 case ${1:-} in
   init|run) action=$1; shift ;;
@@ -46,10 +52,10 @@ api_key_file: ""
 api_key: ""
 TEMPLATE
     )
-    echo "已生成 ${config}。请核对服务地址、模型、分词器路径和鉴权，再执行 run。"
+    log "已生成 ${config}。请核对服务地址、模型、分词器路径和鉴权，再执行 run。"
     exit 0
   elif [[ $action == init ]]; then
-    echo "保留已有配置 ${config}，未覆盖。"
+    log "保留已有配置 ${config}，未覆盖。"
     exit 0
   fi
 fi
@@ -63,7 +69,7 @@ unset bench_key parsed cfg
 if [[ $config ]]; then
   [[ -f $config && -r $config ]] || fail '无法读取配置文件'
   [[ $stdin_key == no ]] || fail '配置模式请使用 api_key_file 或 api_key'
-  echo "使用配置 $config"
+  log "使用配置 $config"
   # Parse with the image's PyYAML. Never source YAML or echo its contents.
   parser=$(cat <<'YAML_READER'
 import sys
@@ -158,12 +164,12 @@ if [[ ${flags[2]:-} ]]; then
   tokenizer=$(cd -- "$answer" && pwd -P)
   [[ $tokenizer != *,* ]] || fail '分词器路径不能含逗号'
   mounts+=(--mount "type=bind,src=$tokenizer,dst=/tokenizer,readonly")
-  echo "只读挂载 $tokenizer → /tokenizer"
+  log "只读挂载 $tokenizer → /tokenizer"
 fi
 ask '轮数' 1 4
 repeat=$answer
 [[ $repeat =~ ^([1-9][0-9]?|100)$ ]] || fail '轮数需为 1–100'
-echo "执行顺序 $cases 共 $repeat 轮，目标 $url 模型 $model"
+log "计划 $repeat 轮，每轮 ${#selected[@]} 项 | 模型 $model | 服务 $url"
 if [[ ! $config ]]; then
   ask '确认执行？输入 y 开始' n
   case $answer in y|Y|yes) ;; *) echo 已取消; exit 2 ;; esac
@@ -179,8 +185,9 @@ out=$(cd -- "$out" && pwd -P)
 prefix=
 if [[ $check == yes ]]; then prefix=check-; fi
 dest=$(mktemp -d "$out/${prefix}$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
-echo "结果目录 $dest"
-echo "检查镜像、AISBench 和数据集 $image"
+log "结果目录 $dest" | tee "$dest/console.log"
+log "计划 $cases | 共 $repeat 轮" >> "$dest/console.log"
+log "检查镜像、AISBench 和数据集 $image" | tee -a "$dest/console.log"
 docker run --rm --network none "$image" verify >"$dest/verify.log" || fail "镜像校验失败，查看 $dest/verify.log"
 tmp=$(mktemp -d /tmp/aisbench-XXXXXXXX)
 cleanup() {
@@ -194,6 +201,7 @@ trap 'exit 130' INT TERM HUP
 # The two containers share only a private Unix socket and the helper below.
 mkdir "$tmp/shared"
 cat >"$tmp/shared/helper.py" <<'PYTHON'
+import time
 import hashlib
 import http.client
 import http.server
@@ -256,6 +264,12 @@ class Relay(http.server.BaseHTTPRequestHandler):
                 if not part:
                     break
                 self.wfile.write(part)
+            if self.command == "POST":
+                try:
+                    with open("/relay/responses", "ab") as counter:
+                        counter.write(b".")
+                except OSError:
+                    pass
         except (http.client.HTTPException, OSError, ValueError) as error:
             if isinstance(error, ConnectionRefusedError):
                 print("无法连接", url.geturl(), "请先启动推理服务，或修改服务地址和端口。测试镜像不会启动模型。", file=sys.stderr)
@@ -286,6 +300,105 @@ class LocalBridge(socketserver.BaseRequestHandler):
                         streams[stream].sendall(part)
 
 
+LABELS = dict(accuracy="数学精度", performance="生成性能", sharegpt="ShareGPT 对话",
+              rag="RAG 文档问答", pg19="PG-19 长文", tool="工具调用", agent="Agent 多轮会话")
+
+
+def duration(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes:02d}:{seconds:02d}"
+
+
+def responses():
+    try:
+        return Path("/relay/responses").stat().st_size
+    except OSError:
+        return 0
+
+
+def highlight(case, row):
+    if row.get("detail"):
+        return str(row["detail"]).replace("\n", " ")[:240]
+    if case == "accuracy":
+        n = row["requests"]
+        score = row["accuracy_percent"]
+        return f"答对 {round(n * score / 100)}/{n}，正确率 {score:g}%"
+    if case == "performance":
+        return f"首 token {row['ttft']}，每 token {row['tpot']}，输出 {row['output_throughput']}"
+    if case == "agent":
+        return f"有效 {row['valid']}/6 轮"
+    if case == "tool":
+        return "工具结果已回传" if row.get("feedback") else "请复核工具结果"
+    usage = row.get("usage") or {}
+    return f"输入 {usage.get('prompt_tokens', '-')}，输出 {usage.get('completion_tokens', '-')} token"
+
+
+class Progress:
+    """Format the v4 runner's structured print events without changing its scoring."""
+    def __init__(self, cases, rounds):
+        self.cases = cases
+        self.rounds = rounds
+        self.total = len(cases) * rounds
+        self.counts = dict(PASS=0, REVIEW=0, ERROR=0, SKIP=0)
+        self.worker = None
+
+    def stop(self):
+        if self.worker:
+            self.event.set()
+            self.worker.join()
+            self.worker = None
+
+    def heartbeat(self, case, baseline):
+        while not self.event.wait(10):
+            extra = ""
+            if case == "agent":
+                try:
+                    lines = (self.folder / "gate/turns.jsonl").read_bytes().count(b"\n")
+                except OSError:
+                    lines = 0
+                extra = f" | 已记录 {lines}/6 轮"
+            elif case in ("accuracy", "performance"):
+                n = max(0, responses() - baseline)
+                extra = f" | 已收到 {n} 次响应（含预热）" if n else " | 等待首次响应"
+            print(f"{self.title} | 运行中 {duration(time.monotonic() - self.start)}{extra}", flush=True)
+
+    def __call__(self, *args, **kwargs):
+        if len(args) != 2:
+            return print(*args, **kwargs)
+        key, value = args
+        if key == "Log:":
+            return
+        case = value if key == "Running:" else key
+        if case not in self.cases:
+            return print(*args, **kwargs)
+        title = f"[轮次 {self.index}/{self.rounds} · 用例 {self.cases.index(case)+1}/{len(self.cases)}] {LABELS[case]}"
+        if key == "Running:":
+            self.stop()
+            self.title = title
+            self.start = time.monotonic()
+            print(f"{title} | 开始", flush=True)
+            self.event = threading.Event()
+            self.worker = threading.Thread(target=self.heartbeat, args=(case, responses()), daemon=True)
+            self.worker.start()
+            return
+        running = self.worker is not None
+        self.stop()
+        status = value["status"]
+        self.counts[status] += 1
+        done = sum(self.counts.values())
+        elapsed = f" {duration(time.monotonic() - self.start)}" if running else ""
+        try:
+            info = highlight(case, value)
+        except (KeyError, TypeError, ValueError):
+            info = "详见 summary.json"
+        print(f"{title} | {status}{elapsed} | {info} | 总进度 {done}/{self.total} ({done*100//self.total}%)", flush=True)
+
+    def summary(self):
+        c = self.counts
+        pending = self.total - sum(c.values())
+        print(f"执行汇总 | 通过 {c['PASS']} | 复核 {c['REVIEW']} | 错误 {c['ERROR']} | 跳过 {c['SKIP']} | 未执行 {pending}", flush=True)
+
+
 def inside():
     sys.path.insert(0, "/opt/b4/scripts")
     import run
@@ -313,16 +426,22 @@ def inside():
             print("预检通过，未发送推理请求", flush=True)
             return 0
         print("预检通过，开始测试", flush=True)
+        progress = Progress(selected, repeat)
+        run.print = progress
         codes = []
         for index in range(1, repeat + 1):
             folder = output if repeat == 1 else output / ("round-%03d" % index)
             folder.mkdir(exist_ok=True)
-            print("第 %d/%d 轮" % (index, repeat), flush=True)
-            code = run.run_round(folder, selected, data, model, port, dict(metadata, round=index))
+            progress.index, progress.folder = index, folder
+            try:
+                code = run.run_round(folder, selected, data, model, port, dict(metadata, round=index))
+            finally:
+                progress.stop()
             codes.append(code)
             run.write(output / "rounds.json", {"requested": repeat, "exit_codes": codes})
             if code == 1:
                 break
+        progress.summary()
         return 1 if 1 in codes else max(codes)
 
 
@@ -346,7 +465,7 @@ else:
 PYTHON
 printf '%s\n' "$bench_key" | docker run --rm -i --network host --user "$(id -u):$(id -g)" \
   --cidfile "$tmp/relay.cid" --mount "type=bind,src=$tmp/shared,dst=/relay" \
-  --entrypoint python3 "$image" /relay/helper.py relay "$url" &
+  --entrypoint python3 "$image" /relay/helper.py relay "$url" 2> >(stamp | tee -a "$dest/console.log" >&2) &
 relay_pid=$!
 unset bench_key
 for ((n=0;n<300;n++)); do
@@ -360,6 +479,13 @@ docker run --rm --network none --cidfile "$tmp/runner.cid" \
   --mount "type=bind,src=$tmp/shared,dst=/relay,readonly" \
   --mount "type=bind,src=$dest,dst=/out" "${mounts[@]}" \
   --entrypoint python3 "$image" -u /relay/helper.py run "$cases" "$model" "$repeat" "$url" "$image" "$check" \
-  2>&1 | tee "$dest/console.log" || status=$?
-echo "退出码 $status 结果目录 $dest"
+  2>&1 | stamp | tee -a "$dest/console.log" || status=$?
+case $status in
+  0) result=测试通过; if [[ $check == yes ]]; then result=预检通过; fi ;;
+  3) result=需要复核 ;;
+  *) result=执行失败 ;;
+esac
+elapsed=$SECONDS
+log "$result | 总耗时 $(printf '%02d:%02d' "$((elapsed/60))" "$((elapsed%60))") | 退出码 $status" | tee -a "$dest/console.log"
+log "结果目录 $dest" | tee -a "$dest/console.log"
 exit "$status"

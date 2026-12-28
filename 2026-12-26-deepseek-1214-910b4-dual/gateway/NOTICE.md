@@ -1,1 +1,0 @@
-The upstream proxy retains its original Apache-2.0 notice. The file proxy-no-reuse.py changes the backend HTTPX connection pool to max_keepalive_connections=0. See proxy.diff for the patch. The two files correspond to the original 1214 proxy and the variant used for supplemental measurements.

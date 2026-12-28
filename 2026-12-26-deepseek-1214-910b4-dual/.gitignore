@@ -1,5 +1,0 @@
-config.local.sh
-__pycache__/
-*.log
-*.cid
-*.pid

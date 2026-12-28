@@ -54,7 +54,7 @@ vllm serve /model \
 
 ## 1P1D
 
-节点一负责预填充，节点二负责解码。MooncakeHybridConnector 传输 KV Cache，客户端需通过支持 PD 分离的路由层发起请求。
+节点一负责预填充，节点二负责解码。Router 先将请求发给 P 端，再将 KV 传输参数交给 D 端生成回复。两端通过 MooncakeHybridConnector 传输 KV Cache。
 
 ### 节点一 · Prefill
 
@@ -121,3 +121,17 @@ vllm serve /model \
   --async-scheduling \
   --kv-transfer-config '{"kv_connector":"MooncakeHybridConnector","kv_role":"kv_consumer","kv_port":30100,"kv_connector_extra_config":{"prefill":{"dp_size":1,"tp_size":8},"decode":{"dp_size":1,"tp_size":8}},"engine_id":"1"}'
 ```
+
+### 节点一 · Router
+
+P、D 就绪后，在节点一的同一容器内另开终端，进入 [router.py](router.py) 所在目录。将示例地址换成两端的实际 IP。
+
+```bash
+export no_proxy=localhost,127.0.0.1,192.0.2.10,192.0.2.20
+python3 router.py --host 127.0.0.1 --port 18662 \
+  --prefiller-hosts 192.0.2.10 --prefiller-ports 18661 \
+  --decoder-hosts 192.0.2.20 --decoder-ports 18661 \
+  --workers 1 --max-retries 1
+```
+
+节点一的本地请求入口为 `http://127.0.0.1:18662/v1/chat/completions`。

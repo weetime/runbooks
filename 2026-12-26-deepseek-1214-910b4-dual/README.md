@@ -124,11 +124,14 @@ vllm serve /model \
 
 ### 节点一 · Router
 
-P、D 就绪后，在节点一的同一容器内另开终端，进入 [router.py](router.py) 所在目录。将示例地址换成两端的实际 IP。
+使用 [vLLM Ascend v0.35.0rc1 官方 PD Router](https://github.com/vllm-project/vllm-ascend/blob/v0.35.0rc1/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py)。P、D 就绪后，在节点一的 P 容器内另开终端，将示例地址替换为两端的实际 IP。
 
 ```bash
+curl -fsSL -o load_balance_proxy_server_example.py https://raw.githubusercontent.com/vllm-project/vllm-ascend/v0.35.0rc1/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py || exit 1
+echo 'f5752a0900f519fba0f87edc5a46b6670671cf8a2b358c24b9bf4656576a72a3  load_balance_proxy_server_example.py' | sha256sum -c - || exit 1
+
 export no_proxy=localhost,127.0.0.1,192.0.2.10,192.0.2.20
-python3 router.py --host 127.0.0.1 --port 18662 \
+python3 load_balance_proxy_server_example.py --host 127.0.0.1 --port 18662 \
   --prefiller-hosts 192.0.2.10 --prefiller-ports 18661 \
   --decoder-hosts 192.0.2.20 --decoder-ports 18661 \
   --workers 1 --max-retries 1

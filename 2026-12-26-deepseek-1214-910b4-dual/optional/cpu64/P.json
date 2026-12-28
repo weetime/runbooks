@@ -1,0 +1,31 @@
+{
+  "kv_connector": "MultiConnector",
+  "kv_role": "kv_both",
+  "kv_connector_extra_config": {
+    "connectors": [
+      {
+        "kv_connector": "MooncakeHybridConnector",
+        "kv_role": "kv_producer",
+        "kv_port": 30000,
+        "kv_connector_extra_config": {
+          "prefill": {
+            "dp_size": 1,
+            "tp_size": 8
+          },
+          "decode": {
+            "dp_size": 1,
+            "tp_size": 8
+          }
+        }
+      },
+      {
+        "kv_connector": "OffloadingConnector",
+        "kv_role": "kv_both",
+        "kv_connector_extra_config": {
+          "cpu_bytes_to_use": 68719476736
+        }
+      }
+    ]
+  },
+  "engine_id": "0"
+}

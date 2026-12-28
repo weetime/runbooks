@@ -1,0 +1,7 @@
+--- gateway/upstream-proxy.py
++++ gateway/proxy-no-reuse.py
+@@ -734,3 +734,3 @@
+                 base_url=build_base_url(host, port),
+-                limits=httpx.Limits(max_connections=100000, max_keepalive_connections=100000),
++                limits=httpx.Limits(max_connections=100000, max_keepalive_connections=0),
+             )

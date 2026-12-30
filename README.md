@@ -7,6 +7,7 @@
 
 | 目录 | 配套文章 |
 |---|---|
+| [2026-12-25-qwen4-910b4-topology-offload](./2026-12-25-qwen4-910b4-topology-offload) | Qwen4-35B-A3B W4A8C8 单机 910B4-1 · 8 副本与 4P4D 部署配方 |
 | [2026-12-26-deepseek-1214-910b4-dual](./2026-12-26-deepseek-1214-910b4-dual) | DeepSeek-V4.1-Flash-1214 W4A8 双机 910B4-1 · 双副本与 1P1D 部署配方 |
 | [2026-12-16-aiperf](./2026-12-16-aiperf) | AIPerf 0.15.0 双架构离线镜像 · [24 项测试矩阵](./2026-12-16-aiperf/matrix.csv) · [配置示例](./2026-12-16-aiperf/config.example.yaml) |
 | [2026-12-14-910b4-aisbench](./2026-12-14-910b4-aisbench) | 昇腾 AISBench · [Bash 编排脚本](./2026-12-14-910b4-aisbench/bench.sh) · [结果目录](./2026-12-14-910b4-aisbench/README.md#结果保存位置) · 6 项快速测试 + 18 项增强测试 · [测试矩阵](./2026-12-14-910b4-aisbench/matrix.csv) |
